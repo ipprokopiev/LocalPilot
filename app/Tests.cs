@@ -8,7 +8,7 @@ partial class Pilot {
     enum CheckKind { Window, Calculator, Counter }
     static CheckKind TestKind(string goal)=>Regex.IsMatch(goal,@"(?i)калкулатор|calculator")?CheckKind.Calculator:
         Regex.IsMatch(goal,@"(?i)брояч|counter")&&Regex.IsMatch(goal,@"(?i)бутон|click|button|натиск")?CheckKind.Counter:CheckKind.Window;
-    sealed record TestResult(bool Passed,string Summary,string Log,string Failure,int FailCount);
+    sealed record TestResult(bool Passed,string Summary,string Log,string Failure,int FailCount,StartupFailure? Startup=null);
     static string StageName(CheckKind kind)=>kind switch{
         CheckKind.Calculator=>"калкулатор · операции и дисплей",
         CheckKind.Counter=>"брояч · 25 натискания",
@@ -20,6 +20,9 @@ partial class Pilot {
             failure.Contains("/0=")?@"(?i)case .{0,2}/|divide|==\s*0|zero|нула|error|греш| / ":
             failure.Contains("Натискане")||failure.Contains("Брояч")?@"(?i)\.click|\.text\s*=|\+\+|\.exit|\.close|if\s*\(":
             @"(?i)case |\.click|\.text\s*=|switch|parse\(|compute\(|result\s*=|=>";
+        if(result.Startup!=null){
+            hint=@"(?i)Application\.Run\s*\(|\bMain\s*\(|\.Close\s*\(|Application\.Exit|\bOnLoad\s*\(|\.Load\s*\+=";
+        }
         var hits=Enumerable.Range(0,lines.Length).Where(i=>Regex.IsMatch(lines[i],hint)).ToList();
         string action=failure.Split(' ')[0];
         if(action.Length>1&&action[0]=='C'){
@@ -66,7 +69,15 @@ partial class Pilot {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
             timeout.CancelAfter(TimeSpan.FromSeconds(24));var ct=timeout.Token;
             ct.ThrowIfCancellationRequested();
-            using var child=Process.Start(new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)!})??throw new IOException("Неуспешен старт.");
+            var clock=Stopwatch.StartNew();
+            Diagnostics.Launched(LaunchState.Starting,0);
+            Process Launch(){
+                try{return Process.Start(new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)!})??throw new IOException("Неуспешен старт.");}
+                catch(Exception e){Diagnostics.Launched(LaunchState.LaunchError,clock.ElapsedMilliseconds);Diagnostics.Error("test.start",e);throw;}
+            }
+            using var child=Launch();
+            var phase=LaunchState.WaitingForWindow;
+            StartupFailure? startup=null;
             bool Own(nint handle)=>!child.HasExited&&GetWindowThreadProcessId(handle,out uint id)!=0&&id==child.Id;
             nint window=0;
             void Respond(){
@@ -92,8 +103,12 @@ partial class Pilot {
                     if(child.HasExited)throw new IOException("Приложението се затвори при стартиране.");
                     window=child.MainWindowHandle;if(window!=0)break;
                 }
-                await Task.Delay(450,ct);Respond();
-                if(ClassOf(window)=="#32770")throw new IOException("Вместо главен прозорец се появи диалог.");
+                if(window==0){phase=LaunchState.NoWindow;throw new IOException("Липсва главен прозорец.");}
+                phase=LaunchState.Settling;
+                await Task.Delay(450,ct);
+                if(ClassOf(window)=="#32770"){phase=LaunchState.Dialog;throw new IOException("Вместо главен прозорец се появи диалог.");}
+                phase=LaunchState.NotResponding;
+                Respond();phase=LaunchState.Ready;
                 var buttons=new List<nint>();var screens=new List<nint>();
                 EnumChildWindows(window,(h,_)=>{
                     if(!Own(h)||!IsWindowVisible(h))return true;
@@ -102,6 +117,7 @@ partial class Pilot {
                     else if(cls.Contains("EDIT")||cls.Contains("STATIC"))screens.Add(h);
                     return true;
                 },0);
+                Diagnostics.Launched(phase,clock.ElapsedMilliseconds,null,buttons.Count,screens.Count);
                 if(index<0){
                     if(session.Visual!=null){
                         session.Visual.Frame=Capture(window,buttons.Concat(screens).Where(Own).ToArray(),Own);
@@ -215,14 +231,21 @@ partial class Pilot {
                 }
             }catch(NoCoverage){throw;}
             catch(OperationCanceledException)when(!cancel.IsCancellationRequested){Assert(false,step+" • изтече времето за теста.");}
-            catch(Exception e)when(!cancel.IsCancellationRequested){Assert(false,step+" • "+e.Message);}
+            catch(Exception e)when(!cancel.IsCancellationRequested){
+                if(phase!=LaunchState.Ready){
+                    int? exit=child.HasExited?child.ExitCode:null;
+                    startup=new(exit.HasValue?LaunchState.EarlyExit:phase,exit);
+                    Diagnostics.Launched(startup.Reason,clock.ElapsedMilliseconds,exit);
+                    Assert(false,step+" • "+startup.Description);
+                }else{Diagnostics.Error("test.exception",e);Assert(false,step+" • "+e.Message);}
+            }
             finally{
                 if(!child.HasExited){try{child.Kill(true);}catch(InvalidOperationException){}}
                 await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             }
             cancel.ThrowIfCancellationRequested();
             var summary=StageName(kind)+" · "+passed+"/"+(passed+failed)+" успешни проверки";
-            return new(failed==0&&passed>0,summary,report.ToString(),first,failed);
+            return new(failed==0&&passed>0,summary,report.ToString(),first,failed,startup);
         }
     }
 }

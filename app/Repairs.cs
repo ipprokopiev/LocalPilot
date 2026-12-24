@@ -117,6 +117,7 @@ partial class Pilot {
             Return JSON with an edits array only. Each edit has line (original 1-based number), old (copy that entire line exactly, without its number and separator), replacement (corrected entire line). For an insertion include the original line and a newline in replacement. Preserve behavior and indentation. Only change the few necessary editable lines. Keep variable names in scope. Never output the full file, fences, line numbers in code, comments as fixes, scripts or explanations. If impossible return an empty edits array.
             """},
             new{role="user",content="Intended behavior (for context only): "+goal[..Math.Min(600,goal.Length)]+"\n"+Context+
+                (Context.Contains("CS0200:")?"\nCS0200: the assigned property has no setter. Do not assign to it. Use its supported writable API or mutate the existing collection through Add/AddRange. Do not remove the required behavior.":"")+
                 (Context.Contains("CS1002:")?"\nCS1002: insert the missing semicolon after the statement, BEFORE any closing brace. Return the complete corrected line. Preserve all declarations. Do not delete the line.":"")+
                 (Context.Contains("CS8121:")?"\nFor incompatible type patterns, keep the existing expression and its declared type. If the member belongs to the original object, access it directly and remove the impossible pattern test. Do not invent a different object.":"")+
                 (Context.Contains("CS0104:")?"\nFor ambiguous Timer use System.Windows.Forms.Timer.":"")+

@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 partial class Pilot {
     // All fields originate here. Never forward a prompt, model response, path, exception message or compiler output.
-    sealed class Diagnostics : IDisposable {
+    sealed partial class Diagnostics : IDisposable {
         internal static string Folder=>Path.Combine(root,"Logs");
         internal const int Limit=512*1024;
         const int Keep=8;
@@ -78,12 +78,14 @@ partial class Pilot {
             else if(id=="web")Event("phase=web state="+state);
         }
         internal static void Loop(int cut,bool handoff)=>Event($"generation.cut position={cut} handoff={handoff}");
+        internal static void ModelCancelled()=>Event("model.cancelled");
         internal static void StopRequested()=>Event("task.stopRequested");
         internal static void Wait(bool open)=>Event(open?"dialog.open":"dialog.closed");
         internal static void Repeat(int count)=>Event("repair.duplicate count="+count);
         internal static void Repair(int tried,int rejected,int level,bool switched=false)=>
             Event($"repair checked={tried} rejected={rejected} context={level} switched={switched}");
         internal static void Build(int exit,string output){
+            if(exit!=0)CompilerLocations(output);
             string codes=string.Join(",",Regex.Matches(output,@"\b(?:CS|LP|NETSDK|MSB|NU)\d{3,5}\b")
                 .Select(m=>m.Value).Distinct().Take(8));
             Event($"build.end exit={exit} diagnostics={codes}");

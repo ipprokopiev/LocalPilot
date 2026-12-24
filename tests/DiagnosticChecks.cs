@@ -19,6 +19,20 @@ partial class Pilot {
             using(var log=new Diagnostics()){
                 Diagnostics.Begin(Job.Code);
                 Diagnostics.Phase("build","active");
+                var child=Path.Combine(AppContext.BaseDirectory,"EarlyExit.exe");
+                var result=Task.Run(()=>WindowTests.Run(child,"",default,new TestSession("test",(_,_)=>false),"test")).GetAwaiter().GetResult();
+                Diagnostics.Test(result);
+                Require(!result.Passed&&result.Startup is {Reason:LaunchState.EarlyExit,ExitCode:42},"recognize real exit before window");
+                var watch=new RetryWatch();
+                Require(!watch.Startup(result.Startup)&&watch.Startup(result.Startup),"pause after equivalent failed launches");
+                Require(!watch.Startup(null)&&!watch.Startup(result.Startup),"reset launch streak");
+                Require(Enumerable.Range(1,10).Where(_=>watch.Invalid()).SequenceEqual([10]),"pause after ten rejected edits");
+                watch.Applied();
+                Require(!watch.Invalid(),"reset rejection streak");
+                Require(watch.NewMethod("a",3,"CS0200")&&!watch.NewMethod("a",3,"CS0200")&&watch.NewMethod("b",3,"CS0200"),"avoid repeated method rewrite");
+                Diagnostics.Rejection(new InvalidDataException("Старият текст не съвпада с ред 4. PRIVATE_DATA"));
+                Diagnostics.RepairMode(7,true,2);
+                Diagnostics.ModelCancelled();
                 using(var call=Diagnostics.Request("PRIVATE_DATA:latest",true,false)!){
                     call.Part(12);
                     call.Tick(Environment.TickCount64+46000);
@@ -36,16 +50,18 @@ partial class Pilot {
                 Diagnostics.End(20000);
             }
             var report=ReadReport();
+            foreach(var text in new[]{"state=EarlyExit","exit=0x0000002A","reason=EarlyExit","CS0103@1,2","reason=sourceMismatch","mode=method line=7 models=2","model.cancelled"})
+                Require(report.Contains(text),text);
             foreach(string text in new[]{"startup","ui.recovered","model.waiting","model.end","task.error","CS0103","repair.duplicate","shutdown"})
                 Require(report.Contains(text),text);
             Require(!report.Contains("PRIVATE_DATA")&&!report.Contains(root),"no model alias, source, paths or error message");
             var packet=Support.Prepare(report,false);
             Require(!packet.Body.Contains("ui.unresponsive")&&!packet.WebUrl.Contains("PRIVATE_DATA"),"issue contains encrypted report only");
-            var result=Support.Post(packet,(args,input)=>{
+            var ticket=Support.Post(packet,(args,input)=>{
                 Require(input==packet.Body&&args.SequenceEqual(new[]{"issue","create","--repo","github.com/ipprokopiev/LocalPilot","--title",packet.Title,"--body-file","-"}),"GitHub destination and stdin");
                 return Task.FromResult(Support.Issues+"/42");
             }).GetAwaiter().GetResult();
-            Require(result==42,"issue confirmation");
+            Require(ticket==42,"issue confirmation");
             string large=Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(200000))+"\nLATEST_EVENT";
             var web=Support.Prepare(large,true);
             var cli=Support.Prepare(large,false);

@@ -79,6 +79,7 @@ partial class Pilot {
         int index,invalid;
         readonly Dictionary<string,int> seen=new();
         public string Model=>team[index];
+        public int TeamSize=>team.Length;
         public int Level{get;private set;}
         public void Progress(){seen.Clear();Level=0;invalid=0;}
         public void Applied(){invalid=0;}

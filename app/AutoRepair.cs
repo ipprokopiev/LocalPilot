@@ -55,6 +55,8 @@ partial class Pilot {
     static string? RuntimeDetails(TestResult? result)=>result==null?null:string.Join("\n",result.Log.Split('\n').Where(x=>x.Contains("FAIL")).Take(10));
     static BaseMethodDeclarationSyntax? TargetMethod(string code,Fault[] faults,TestResult? result){
         var methods=ParseProgram(code).DescendantNodes().OfType<BaseMethodDeclarationSyntax>().Where(x=>x.Body!=null).ToArray();
+        if(result?.Startup!=null)
+            return methods.FirstOrDefault(m=>m is MethodDeclarationSyntax entry&&entry.Identifier.ValueText=="Main");
         if(result!=null){
             string pattern=Regex.IsMatch(result.Failure,"Липсва|дисплей|Layout:|бутон|прозорец",RegexOptions.IgnoreCase)
                 ?@"new\s+(Button|TextBox|Form)|Controls\.Add":@"\b(Calculate|Evaluate|Compute|Press|OnEquals)\b";
