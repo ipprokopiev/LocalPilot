@@ -232,7 +232,7 @@ partial class Pilot {
         ResetMonitor();building=true;builderName=modelName;buildClock.Restart();
         SetStage("Търся изходни файлове в "+Path.GetFileName(path)+"…");
         var files=await Task.Run(()=>IndexProject(path,ct),ct);
-        if(rebuild)files=files.Where(f=>f.Relative is "Program.cs" or "MyApp.csproj").ToList();
+        if(rebuild)files=files.Where(f=>AppFile(f.Relative)).ToList();
         if(book!=null){
             book.Files=files.Select(f=>f.Relative).Take(1000).ToList();
             if(files.Count!=0){
@@ -242,6 +242,12 @@ partial class Pilot {
             }
         }
         ct.ThrowIfCancellationRequested();
+        var savedModules=files.Where(f=>f.Relative.EndsWith(".cs")).OrderByDescending(f=>f.Relative=="Program.cs").ThenBy(f=>f.Relative,StringComparer.Ordinal).ToList();
+        string Combine(List<Change> edits){
+            if(savedModules.Count!=AppSources(path).Length)throw new IOException("Не всички модули са достъпни. Презареди проекта.");
+            foreach(var file in savedModules)CheckSource(file,file.Bytes(file.Text));
+            return JoinModules(savedModules.Select(f=>edits.FirstOrDefault(c=>c.File==f)?.Fix.Code??f.Text));
+        }
         var reviewer=live?.Reviewer??modelName;
         var session=new TestSession(reviewer,ReviewTests);
         var script=IsDotNet(files)?null:Entry(files,task);
@@ -266,7 +272,7 @@ partial class Pilot {
             var original=files.Single(f=>f.Relative=="Program.cs");
             live?.Mark("code","ok","Зареден Program.cs");live?.Mark("review","ok","Одобрена проверка в нова версия");live?.Start("sdk");
             if(string.IsNullOrWhiteSpace(testGoal)&&original.Text.Contains("Брояч"))testGoal="Брояч с бутон";
-            return await Revision(original,original.Text,testGoal,modelName,ct,true);
+            return await Revision(original,Combine([]),testGoal,modelName,ct,true);
         }
         if(testOnly){
             live?.Start("test");check=await CheckProject(path,[],testGoal,ct,session,script);
@@ -281,8 +287,8 @@ partial class Pilot {
         if(rebuild){
             var source=files.SingleOrDefault(f=>f.Relative=="Program.cs");
             if(source==null)return "Не мога да прочета Program.cs.";
-            files=[source];
-            var layout=SeparateControls(source,task);
+            files=savedModules;
+            var layout=files.Count==1?SeparateControls(source,task):null;
             if(layout!=null){
                 SetStage("Открих застъпване на полето и бутона. Подреждам ги едно под друго…");
                 live?.Mark("code","ok");live?.Start("review");if(!ReviewProject(path,layout.Fix.Diff,1,true)){EndMonitor("Отказано");return "Отказано. Оригиналът е запазен.";}
@@ -363,7 +369,7 @@ partial class Pilot {
         live?.Mark("code","ok");if(!rebuild&&live!=null)await live.Inspect(diff,ct);live?.Start("review");SetStage("Изчаквам преглед на промените…");
         ct.ThrowIfCancellationRequested();
         if(!ReviewProject(path,diff,changes.Count,rebuild)){EndMonitor("Отказано");return "Отказано. Всички файлове са непроменени.";}
-        live?.Mark("review","ok");live?.Start(rebuild?"sdk":"save");if(rebuild)return await Revision(changes.Single().File,changes.Single().Fix.Code,testGoal,modelName,ct,runTests);
+        live?.Mark("review","ok");live?.Start(rebuild?"sdk":"save");if(rebuild)return await Revision(savedModules.First(),Combine(changes),testGoal,modelName,ct,runTests);
         SetStage("Запазвам оригиналите и проверявам записаните файлове…");
         var backup=await Task.Run(()=>CommitChanges(changes,ct),ct);
         live?.Mark("save","ok");live?.Finish("Готово");EndMonitor("Промените са записани");

@@ -11,7 +11,7 @@ partial class Pilot {
             if(!Path.IsPathFullyQualified(path)||path.StartsWith(@"\\")||!Directory.Exists(path)||Linked(path))return false;
             var src=Path.Combine(path,"Program.cs");var project=Path.Combine(path,"MyApp.csproj");
             if(!File.Exists(src)||!File.Exists(project)||Linked(src)||Linked(project)||new FileInfo(project).Length>4096)return false;
-            if(Directory.GetFiles(path,"*.cs").Length!=1||Directory.GetFiles(path,"*.csproj").Length!=1)return false;
+            if(Directory.GetFiles(path,"*.cs").Any(f=>!AppFile(Path.GetFileName(f))||Linked(f)||new FileInfo(f).Length>1000000)||Directory.GetFiles(path,"*.csproj").Length!=1)return false;
             return File.ReadAllText(project).ReplaceLineEndings().Trim()==SingleProject.ReplaceLineEndings().Trim()&&
                 Directory.GetDirectories(path).All(d=>IgnoreFolders.Contains(Path.GetFileName(d))||Path.GetFileName(d).StartsWith('.'));
         }catch(Exception e)when(e is IOException or UnauthorizedAccessException or ArgumentException){return false;}
@@ -96,7 +96,7 @@ partial class Pilot {
         EndMonitor("Готово • нова версия");ToggleView(false);
         var report=Path.Combine(next,"tests.txt");
         return "**Компилирах MyApp.exe**\n"+exe+"\n\nПредишната версия е запазена.\n"+
-            (File.Exists(report)?File.ReadLines(report).Last(l=>l.Contains("успешни проверки")||l.StartsWith("Без функционална проверка"))+"\nОтчет • "+report:"Без стартиране на програмата.")+VisualReport(exe)+
+            (File.Exists(report)?File.ReadLines(report).Last(l=>l.Contains("успешни проверки")||l.StartsWith("Без функционална проверка"))+"\nОтчет • "+report:"Без стартиране на програмата.")+VisualReport(exe)+AuditSummary(exe)+
             "\nМожеш да опишеш следващата промяна тук.";
     }
 }

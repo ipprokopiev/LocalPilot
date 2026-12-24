@@ -57,7 +57,7 @@ partial class Pilot {
     }
     sealed class TestSession(string modelName,Func<string,string,bool> confirm){
         public VisualCheck? Visual;
-        readonly Dictionary<string,(Plan plan,string signature)> ui=new();
+        readonly Dictionary<string,(Plan plan,Widget[] controls)> ui=new();
         readonly Dictionary<string,Examples> console=new();
         readonly Dictionary<string,CheckKind> scenarios=new();
         public CheckKind Strategy(string key,CheckKind suggested){
@@ -84,10 +84,18 @@ partial class Pilot {
             throw new NoCoverage("Няма надежден тестов план. Посочи конкретен вход и очакван резултат. "+reason);
         }
         public async Task<Plan> ForWindow(string key,string goal,List<Widget> widgets,CancellationToken ct){
-            var signature=string.Join("|",widgets.Select(w=>w.Id+":"+w.Role+(w.Role=="button"?w.Label:"")));
             if(ui.TryGetValue(key,out var stored)){
-                if(signature!=stored.signature)throw new NoCoverage("Контролите се промениха. Нужен е нов преглед на тестовете.");
-                return stored.plan;
+                // Additional controls may change the numeric order. Replay only on unambiguous original controls.
+                int Remap(int id){
+                    var old=stored.controls.Single(w=>w.Id==id);
+                    var candidates=widgets.Where(w=>w.Role==old.Role && (w.Role!="button"||w.Label==old.Label)).ToList();
+                    var match=candidates.Where(w=>w.X==old.X&&w.Y==old.Y).ToArray();
+                    if(match.Length==1)return match[0].Id;
+                    throw new NoCoverage("Контролите се промениха. Нужен е нов преглед на тестовете.");
+                }
+                return new(stored.plan.cases.Select(c=>c with {
+                    target=Remap(c.target),steps=c.steps.Select(s=>s.action=="wait"?s:s with{id=Remap(s.id)}).ToArray()
+                }).ToArray());
             }
             if(widgets.Count is 0 or >70)throw new NoCoverage("Няма подходящ набор от достъпни контроли за функционален тест.");
             string spec="""
@@ -125,7 +133,7 @@ partial class Pilot {
                 return details.ToString();
             }
             var plan=await Propose<Plan>(goal,spec,schema,Validate,key,ct);
-            ui[key]=(plan,signature);
+            ui[key]=(plan,widgets.ToArray());
             return plan;
         }
         public async Task<TestResult> ConsoleTest(string key,string exe,string? script,string goal,string hints,CancellationToken ct){

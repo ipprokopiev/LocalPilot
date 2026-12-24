@@ -88,6 +88,17 @@ partial class Pilot{
             return faults.Any(f=>f.Line>s.StartLinePosition.Line&&f.Line<=s.EndLinePosition.Line+1&&f.Detail.StartsWith(number+":"));
         }
         var changes=new List<TextChange>();
+        foreach(var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>()){
+            var pair=type.Members.OfType<ConstructorDeclarationSyntax>()
+                .Where(c=>!c.Modifiers.Any(SyntaxKind.StaticKeyword)&&c.ParameterList.Parameters.Count==0).ToArray();
+            if(pair.Length==2&&pair.Any(c=>At(c,"CS0111"))&&pair.Any(c=>c.Body?.Statements.Count>0)){
+                var empty=pair.FirstOrDefault(c=>c.Body?.Statements.Count==0&&c.Initializer==null&&c.AttributeLists.Count==0&&!c.ContainsDirectives);
+                if(empty!=null && pair[0].Modifiers.ToString()==pair[1].Modifiers.ToString()){
+                    int line=empty.GetLocation().GetLineSpan().StartLinePosition.Line+1;
+                    return new(source.Remove(empty.SpanStart,empty.Span.Length),"@@ Дублиран празен конструктор · ред "+line+"\n- "+empty+"\n",line.ToString());
+                }
+            }
+        }
         foreach(var import in root.DescendantNodes().OfType<UsingDirectiveSyntax>()){
             if(import.Alias==null&&At(import,"CS0246"))changes.Add(new(import.Span,""));
         }

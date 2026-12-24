@@ -1081,6 +1081,7 @@ window.chrome.webview.postMessage("ready");
  async Task Generate(bool fallback){
  work?.Start("code");tell(fallback?"Пренаписвам целия Program.cs по твой избор…":"Пиша C# кода…");
  var prompt="Write concise working C# for .NET 10 Windows Forms, one self-contained Program.cs. Only implement requested behavior. For simple tasks use one short [STAThread] static void Main() with local variables and direct event handlers. Use ApplicationConfiguration.Initialize() for startup. Construct controls in code. Add every visible control to its parent with form.Controls.Add(control) before Application.Run(form). No designer, partial classes, InitializeComponent, placeholders, third-party packages, scripts or shell commands. Bulgarian UI. Use loops for repeated controls. No timers, automatic changes, action limits or programmatic exit unless explicitly requested. Return only complete compilable C# source, no markdown.";
+ if(work?.Complex==true)prompt="Write complete .NET 10 WinForms C# with multiple independent top-level classes in one source stream. The host separates classes into files. Use all usings first. No namespace. Use a short Program class with [STAThread] Main, ApplicationConfiguration.Initialize() and Application.Run(new MainForm()). Keep the implementation small: normally just Program and MainForm : Form, one constructor per class. Add separate classes only for substantial domain logic. Avoid redundant layers, duplicated methods, unused code, comments, empty handlers and sample data. Use simple event lambdas or methods; every handler must be wired and fully implemented. Add each control to its parent with Controls.Add or Controls.AddRange. Use a layout panel or explicit non-overlapping positions with sufficient form ClientSize. Handle empty inputs, initial state and updates. Implement every original requirement fully. Bulgarian UI, no placeholders, scripts, markdown, external packages, designer, InitializeComponent or partial classes. Return only compilable source.";
  prompt+=GenerationChecks(question);
  var messages=new List<object>{new{role="system",content=prompt},new{role="user",content=question+work?.Context}};
  if(fallback){messages.Add(new{role="assistant",content=code});messages.Add(new{role="user",content="Preserve the application and return the corrected full file. Compiler errors: "+errors});}
@@ -1100,6 +1101,17 @@ window.chrome.webview.postMessage("ready");
  bool? testing=null;int bestStage=3;
  string bestLog="",bestCode=code,bestErrors="",feedback="",compileMessage="Компилирам "+app+".exe…";
  var previous=new HashSet<string>{code};
+ WorkPlan.Review? acceptedReview=null;
+ string? acceptedSource=null;
+ TestResult? acceptedTest=null;
+ var gapAttempts=new Dictionary<int,int>();
+ bool verifyingGap=false;
+ bool preferModules=work?.Complex==true||existingCode!=null&&Modules(existingCode,true).Count>1;
+ async Task<(int code,string log)> PublishSources(Dictionary<string,string> files){
+    foreach(var old in AppSources(temp))File.Delete(old);
+    foreach(var file in files)File.WriteAllText(Path.Combine(temp,file.Key),file.Value);
+    return await Dot(temp,ct,"publish",app+".csproj","-c","Release","-r","win-x64","--self-contained","false","-p:PublishSingleFile=true","-p:ImportDirectoryBuildTargets=false","-p:ImportDirectoryBuildProps=false","-o","out");
+ }
  var changes=Path.Combine(temp,"changes.txt");
  void Record(string message){
  File.AppendAllText(changes,message+Environment.NewLine);
@@ -1108,10 +1120,17 @@ window.chrome.webview.postMessage("ready");
  while(true){
  work?.Draft(code,question);ct.ThrowIfCancellationRequested();
  work?.Start("build");tell(compileMessage);
- File.WriteAllText(Path.Combine(temp,"Program.cs"),code);
+ var modules=Modules(code,preferModules);
  var bracketInfo=BracketReport(ParseProgram(code));
  if(bracketInfo!="")Record(bracketInfo);
- var build=await Dot(temp,ct,"publish",app+".csproj","-c","Release","-r","win-x64","--self-contained","false","-p:PublishSingleFile=true","-p:ImportDirectoryBuildTargets=false","-p:ImportDirectoryBuildProps=false","-o","out");
+ if(modules.Count>1){work?.Mark("modules","active","Компилирам · "+string.Join(", ",modules.Keys));Record("Модули • "+string.Join(", ",modules.Keys));}
+ var build=await PublishSources(modules);
+ if(modules.Count>1&&build.code!=0){
+    Record("Проверявам диагностиката и върху обединения код.");
+    modules=new(){{"Program.cs",code}};
+    build=await PublishSources(modules);
+ }
+ if(modules.Count>1||preferModules)work?.Mark("modules",modules.Count>1?"ok":"unknown",modules.Count>1?"Файлове · "+string.Join(", ",modules.Keys):"Кодът остана в един файл");
  File.WriteAllText(Path.Combine(temp,"build.log"),build.log);
  var exe=Path.Combine(temp,"out",app+".exe");
  if(build.code==0&&File.Exists(exe)&&MissingParent(code) is string issue){
@@ -1150,14 +1169,46 @@ window.chrome.webview.postMessage("ready");
     work?.Mark("repair","ok",$"Проверени поправки • {tries}/{limit}");
  }
  if(build.code==0&&File.Exists(exe)){
- if(work!=null){work.Mark("code","ok");await work.Inspect(code,ct);work.Start("save");}ct.ThrowIfCancellationRequested();
+ if(work!=null){
+    work.Mark("code","ok");
+    var audit=acceptedSource==code?acceptedReview!:await work.Audit(code,ct);
+    if(verifyingGap && (!audit.BetterThan(acceptedReview!) || acceptedTest?.Passed==true && result?.Passed!=true)){
+        Record("Няма потвърдено подобрение. Връщам последния работещ код.");
+        code=acceptedSource!;verifyingGap=false;work.SyncGenerated(code);continue;
+    }
+    verifyingGap=false;acceptedReview=audit;acceptedSource=code;acceptedTest=result;
+    string report=work.Report(audit,modules);
+    File.WriteAllText(Path.Combine(temp,"requirements.txt"),report);
+    Record(report.Split('\n')[0]);
+    while(audit.Complete&&tries<limit){
+        int missing=Enumerable.Range(0,audit.Evidence.Length).FirstOrDefault(i=>audit.Evidence[i]==""&&gapAttempts.GetValueOrDefault(i)<3,-1);
+        if(missing<0)break;
+        int round=gapAttempts.GetValueOrDefault(missing);
+        gapAttempts[missing]=round+1;
+        tell($"Допълвам изискване {missing+1} · предложение {round+1}/3…");
+        var extra=await work.FillGap(code,audit,missing,round,ct);
+        ct.ThrowIfCancellationRequested();
+        if(extra==null||SyntaxErrors(extra.Code)>0||!previous.Add(extra.Code)){
+            rejected++;Record("Неприложено предложение за изискване "+(missing+1));continue;
+        }
+        verifyingGap=true;pendingPatch=true;code=extra.Code;work.SyncGenerated(code);
+        patch?.Invoke(new(tries+1,Diff:extra.Diff,Source:code));Record(extra.Diff);
+        compileMessage="Компилирам и проверявам допълнението…";break;
+    }
+    if(verifyingGap)continue;
+    work.Report(audit,modules);work.Start("save");
+ }ct.ThrowIfCancellationRequested();
  var dest=Directory.CreateDirectory(Path.Combine(project,app+"-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString()[..5])).FullName;
  foreach(var file in Directory.GetFiles(Path.Combine(temp,"out")))File.Copy(file,Path.Combine(dest,Path.GetFileName(file)));
- foreach(var file in new[]{"Program.cs",app+".csproj","build.log"})File.Copy(Path.Combine(temp,file),Path.Combine(dest,file));
+ foreach(var file in modules.Keys.Concat(new[]{app+".csproj","build.log"}))File.Copy(Path.Combine(temp,file),Path.Combine(dest,file));
  foreach(var backup in Directory.GetFiles(temp,"Program.before-*.txt"))File.Copy(backup,Path.Combine(dest,Path.GetFileName(backup)));
  foreach(var png in Directory.GetFiles(temp,"window-*.png"))File.Copy(png,Path.Combine(dest,Path.GetFileName(png)));
- foreach(var file in new[]{"changes.txt","Program.original.txt","tests.txt","visual.txt"})if(File.Exists(Path.Combine(temp,file)))File.Copy(Path.Combine(temp,file),Path.Combine(dest,file));
+ foreach(var file in new[]{"changes.txt","Program.original.txt","tests.txt","visual.txt","requirements.txt"})if(File.Exists(Path.Combine(temp,file)))File.Copy(Path.Combine(temp,file),Path.Combine(dest,file));
  work?.Mark("save","ok");return Path.Combine(dest,app+".exe");
+ }
+ if(verifyingGap){
+    Record("Допълнението не премина проверките. "+Clip(build.log,800));
+    code=acceptedSource!;verifyingGap=false;pendingPatch=false;work?.SyncGenerated(code);continue;
  }
  if(result==null)work?.Mark("build","fail");
  errors=string.Join("\n",build.log.Split('\n').Where(x=>x.Contains("error ",StringComparison.OrdinalIgnoreCase)).Distinct().Take(6));
@@ -1314,7 +1365,7 @@ window.chrome.webview.postMessage("ready");
  if(editing&&resuming&&book?.Draft is string draft){
     if(!AskUser(Notice.Access,"Да продължа от запазения код?","Ще компилирам черновата в нова папка. Преди изпълнение ще поискам разрешение.","Компилирай",book.Title,draft))return;
     StartEntry(question,false);
-    live=new(this,name,"");await live.Begin(true,true,false,ct);
+    live=new(this,name,question);await live.Begin(true,true,false,ct);
     live.Mark("read","ok","Възстановен проект");live.Mark("code","ok","Възстановена чернова");live.Mark("review","ok");live.Start("sdk");StartMonitor(name);
     active?.CancelAfter(Timeout.InfiniteTimeSpan);
     var resultPath=await BuildProgram(book.BuildGoal,name,Directory.GetParent(book.Folder)!.FullName,ct,
@@ -1327,7 +1378,7 @@ window.chrome.webview.postMessage("ready");
  if(editing){
  StartEntry(question,false);
  var request=followApp?question:question[5..].Trim();
- live=new(this,name,request);
+ live=new(this,name,testingProject&&recentApp!=null&&!string.IsNullOrWhiteSpace(originalGoal)?originalGoal:request);
  await live.Begin(true,recentApp!=null,testingProject&&recentApp==null,ct);
  var resultText=await EditProject(ProjectPath,request,name,ct,testingProject,recentApp!=null);
  if(IsDisposed)return;
@@ -1344,7 +1395,7 @@ window.chrome.webview.postMessage("ready");
  if(search==null&&submittedPhoto==null&&WantsExe(question)){
  StartEntry(question,true);
  var seed=resuming?book?.Draft:null;
- live=new(this,name,seed==null?question:"");await live.Begin(false,false,false,ct);
+ live=new(this,name,question);await live.Begin(false,false,false,ct);
  if(seed!=null)live.Mark("code","ok","Възстановена чернова");
  StartMonitor(name);
  active?.CancelAfter(Timeout.InfiniteTimeSpan);
@@ -1353,7 +1404,7 @@ window.chrome.webview.postMessage("ready");
  live.Finish("Готово");
  BindApp(Path.GetDirectoryName(path)!,question);EndMonitor("Готово • MyApp.exe");ToggleView(false);
  var reportFile=Path.Combine(Path.GetDirectoryName(path)!,"tests.txt");
- var reply="**Компилирах "+Path.GetFileName(path)+"**\n"+path+"\n\nОпиши следващата промяна тук. Ще редактирам този проект.\n"+(File.Exists(reportFile)?File.ReadLines(reportFile).Last(l=>l.Contains("успешни проверки")||l.StartsWith("Без функционална проверка"))+"\nОтчет • "+reportFile:"Без изпълнение на тестове. Прегледай Program.cs преди стартиране.")+VisualReport(path);
+ var reply="**Компилирах "+Path.GetFileName(path)+"**\n"+path+"\n\nОпиши следващата промяна тук. Ще редактирам този проект.\n"+(File.Exists(reportFile)?File.ReadLines(reportFile).Last(l=>l.Contains("успешни проверки")||l.StartsWith("Без функционална проверка"))+"\nОтчет • "+reportFile:"Без изпълнение на тестове. Прегледай кода преди стартиране.")+VisualReport(path)+AuditSummary(path);
  CompleteEntry(reply);Say("LocalPilot",reply);history.Add(new("user",question));history.Add(new("assistant",reply,live?.Final));Persist();
  BuiltProgram(path);
  return;}

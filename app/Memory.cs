@@ -55,7 +55,11 @@ partial class Pilot {
     }
     string library=>Path.Combine(root,"Projects88");
     static string DefaultFolder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"LocalPilot");
-    static string Fingerprint(string folder)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(folder,"Program.cs"))));
+    static string Fingerprint(string folder){
+        var files=AppSources(folder);
+        if(files.Length==1)return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(files[0])));
+        return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",files.Select(f=>Path.GetFileName(f)+Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f))))))));
+    }
     void MemoryButtons(){
         UpdateResume();
         resumeKey.Visible=book?.Last?.Pending==true;
@@ -109,7 +113,7 @@ partial class Pilot {
         bool generated=PilotProject(path);
         var known=Library().Find(b=>b.Folder.Equals(path,StringComparison.OrdinalIgnoreCase));
         book=known??new ProjectLog{Folder=path,Goal=goal,Generated=generated};
-        if(generated){BindApp(path,book.Goal);book.Files=["Program.cs","MyApp.csproj"];}
+        if(generated){BindApp(path,book.Goal);book.Files=AppSources(path).Select(f=>Path.GetFileName(f)).Append("MyApp.csproj").ToList();}
         if(known==null&&generated){
             var report=Path.Combine(path,"tests.txt");
             string tests=File.Exists(report)&&new FileInfo(report).Length<1000000?
@@ -184,7 +188,7 @@ partial class Pilot {
     void CompleteEntry(string result,bool pending=false){
         if(book==null||recording==null)return;
         if(!pending){
-            if(recentApp!=null)book.Folder=recentApp;
+            if(recentApp!=null){book.Folder=recentApp;if(book.Generated&&PilotProject(recentApp))book.Files=AppSources(recentApp).Select(f=>Path.GetFileName(f)).Append("MyApp.csproj").ToList();}
             book.Draft=null;book.BuildGoal="";book.Fingerprint=null;
         }
         recording.Version=book.Folder;
@@ -198,7 +202,7 @@ partial class Pilot {
     }
     static string BuildSummary(string exe){
         var tests=Path.Combine(Path.GetDirectoryName(exe)!,"tests.txt");
-        return "**Компилирах MyApp.exe**\n"+exe+"\n\n"+(File.Exists(tests)?File.ReadLines(tests).LastOrDefault(l=>l.Contains("успешни проверки")||l.StartsWith("Без функционална проверка"))+"\nОтчет • "+tests:"Без изпълнение на тестове.")+VisualReport(exe);
+        return "**Компилирах MyApp.exe**\n"+exe+"\n\n"+(File.Exists(tests)?File.ReadLines(tests).LastOrDefault(l=>l.Contains("успешни проверки")||l.StartsWith("Без функционална проверка"))+"\nОтчет • "+tests:"Без изпълнение на тестове.")+VisualReport(exe)+AuditSummary(exe);
     }
     string ProjectContext(){
         if(book==null)return "";
@@ -213,7 +217,7 @@ partial class Pilot {
             Inform("Провери папката на проекта преди продължаване.");return;
         }
         if(book.Fingerprint!=null&&book.Fingerprint!=Fingerprint(book.Folder)){
-            Inform("Program.cs е променен след прекъсването. Опиши промяната отново върху текущия код.");return;
+            Inform("Изходният код е променен след прекъсването. Опиши промяната отново върху текущия код.");return;
         }
         if(input.TextLength>0&&!WantsResume(input.Text)){Inform("Запази или изчисти написания текст преди продължаване.");return;}
         try{resuming=true;input.Text=last.Task;await Run();}

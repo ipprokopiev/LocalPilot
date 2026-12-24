@@ -5,7 +5,7 @@ partial class Pilot {
     record PlanRow(string Id,string Label,string State="todo");
     record Snapshot(List<PlanRow> Rows,string Caption,string Detail);
     WorkPlan? live;
-    sealed class WorkPlan(Pilot ui,string model,string request){
+    sealed partial class WorkPlan(Pilot ui,string model,string request){
         readonly List<PlanRow> rows=[];
         public readonly string key=Guid.NewGuid().ToString("N");
         string detail="";
@@ -51,11 +51,16 @@ partial class Pilot {
             ui.Post(new{kind="plan",key,code=ui.codePlan==key,plan=Final,done=true});
             if(ui.feedFailed)ui.Say("LocalPilot",caption+"\n"+string.Join("\n",rows.Select(r=>(r.State=="ok"?"✓ ":"○ ")+r.Label)));
         }
-        async Task<JsonArray?> Query(string prompt,string input,string schema,CancellationToken ct,string? reviewer=null){
+        async Task<JsonArray?> Query(string prompt,string input,string schema,CancellationToken ct,string? reviewer=null,int exact=0){
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(reviewer==null?35:120));
             try{
                 var format=JsonNode.Parse(schema)!;
+                if(exact>0){
+                    var list=format["properties"]!["items"]!;
+                    list["minItems"]=exact;list["maxItems"]=exact;
+                    timeout.CancelAfter(TimeSpan.FromSeconds(110));
+                }
                 if(reviewer!=null){
                     var items=format["properties"]!["items"]!;
                     items["minItems"]=goals.Length;items["maxItems"]=goals.Length;
@@ -82,22 +87,20 @@ partial class Pilot {
             Show("Разделям задачата на стъпки…");
             var complaint=edit&&!test&&request.Length<110&&Regex.IsMatch(request,@"(?i)\b(няма|липсва\w*|не работи|не (?:се )?вижда\w*|забива|не стартира)\b")&&!Regex.IsMatch(request,@"(?i)\b(да няма|искам|трябва| и |без)\b");
             string clean=Regex.Replace(request,@"\s+"," ").Trim();
-            var result=clean.Length==0?null:complaint?new JsonArray("Отстраняване на проблема „"+request+"“"):await Query("Split the user task into up to 4 distinct requested features or changes in logical order. Each item must be an EXACT contiguous quotation copied from the original user request in its original language, including qualifiers. No paraphrases, no translations, no additions. One item per feature.",request,
-                """{"type":"object","properties":{"items":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","maxLength":90}}},"required":["items"]}""",ct);
+            var result=clean.Length==0?null:complaint?new JsonArray("Отстраняване на проблема „"+request+"“"):await Query("Split the user task into up to 16 distinct requested features or changes in logical order. Each item must be an EXACT contiguous quotation copied from the original user request in its original language, including qualifiers. No paraphrases, no translations, no additions. One item per feature.",request,
+                """{"type":"object","properties":{"items":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","maxLength":90}}},"required":["items"]}""",ct);
             ct.ThrowIfCancellationRequested();
-            goals=result?.Select(x=>Regex.Replace(x?.ToString()??"",@"\s+"," ").Trim()).Where(x=>x.Length is >1 and <=150).Distinct().Take(4).ToArray()??[];
+            goals=result?.Select(x=>Regex.Replace(x?.ToString()??"",@"\s+"," ").Trim()).Where(x=>x.Length is >1 and <=150).Distinct().Take(16).ToArray()??[];
             if(!complaint){
                 goals=goals.Where(g=>clean.Contains(g,StringComparison.OrdinalIgnoreCase)).ToArray();
-                var parts=Regex.Split(clean,@"(?i)\s*(?:;|,\s+|\s+и\s+(?=(?:добав|направ|бутон|поле|смени|премах|промен|искам|да |показ|запис)))\s*")
-                    .Where(x=>x.Length>2).ToArray();
-                if(goals.Length==0||parts.Length>goals.Length&&parts.Length<=4)
-                    goals=parts.Take(4).Select(x=>Clip(x,110)).ToArray();
+                goals=Requirements(request,goals);
             }
             if(goals.Length>0){
                 if(!complaint&&goals.Length>1&&goals.All(x=>!x.EndsWith("…")))Context="\nSupporting checklist only. Follow the original request if different:\n"+string.Join("\n",goals);
                 int at=rows.FindIndex(r=>r.Id==(test?"test":"code"));
                 rows.InsertRange(at+1,goals.Select((g,i)=>new PlanRow("g"+i,g)));
             }
+            if(!test&&(!edit||rebuild))await PlanComponents(ct);
             Mark("plan","ok",result==null||goals.Length==0?"План по вида на задачата":"План според задачата");
             Start(edit?"read":"sdk");
         }

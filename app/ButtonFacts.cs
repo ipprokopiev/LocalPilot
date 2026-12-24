@@ -11,7 +11,7 @@ partial class Pilot {
         const string unknown="Не мога да потвърдя действието от текущия код.";
         var path=Path.Combine(folder,"Program.cs");
         if(!PilotProject(folder)||new FileInfo(path).Length>1000000)return unknown+" Провери избрания проект и Program.cs.";
-        var tree=CSharpSyntaxTree.ParseText(File.ReadAllText(path));
+        var tree=CSharpSyntaxTree.ParseText(JoinModules(AppSources(folder).Select(File.ReadAllText)));
         if(tree.GetDiagnostics().Any(d=>d.Severity==DiagnosticSeverity.Error))return unknown+" Program.cs съдържа синтактични грешки.";
         var rootNode=tree.GetRoot();
         var assignments=rootNode.DescendantNodes().OfType<AssignmentExpressionSyntax>().ToArray();
@@ -60,7 +60,7 @@ partial class Pilot {
         var evidence=meaning!=null?(SyntaxNode)expr!:body;
         var line=evidence.GetLocation().GetLineSpan().StartLinePosition.Line+1;
         var explanation=meaning==null?"За „"+selected.label+"“ намерих следния код при натискане.":"Бутонът „"+selected.label+"“ "+meaning+".";
-        return explanation+"\n\nProgram.cs · ред "+line+"\n\u0060\u0060\u0060csharp\n"+Clip(evidence.ToString(),1800)+(meaning!=null?";":"")+"\n\u0060\u0060\u0060";
+        return explanation+"\n\nОбединен код · ред "+line+"\n\u0060\u0060\u0060csharp\n"+Clip(evidence.ToString(),1800)+(meaning!=null?";":"")+"\n\u0060\u0060\u0060";
     }
     void AnswerButton(string question){
         if(monitorPane.Visible)ToggleView(false);

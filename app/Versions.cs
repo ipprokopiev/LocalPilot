@@ -47,9 +47,9 @@ partial class Pilot {
     static Dictionary<string,byte[]> Sources(ProjectLog b){
         if(!ValidFolder(b.Folder))throw new IOException("Избери съществуващ проект.");
         if(b.Generated&&!PilotProject(b.Folder))throw new IOException("Структурата на проекта е променена.");
-        var files=IndexProject(b.Folder,default).Where(f=>!b.Generated||f.Relative is "Program.cs" or "MyApp.csproj")
+        var files=IndexProject(b.Folder,default).Where(f=>!b.Generated||AppFile(f.Relative))
             .ToDictionary(f=>f.Relative,f=>f.Bytes(f.Text),StringComparer.OrdinalIgnoreCase);
-        if(files.Count==0||b.Generated&&files.Count!=2)throw new IOException("Няма достатъчно поддържани изходни файлове.");
+        if(files.Count==0||b.Generated&&(!PilotProject(b.Folder)||files.Count!=AppSources(b.Folder).Length+1))throw new IOException("Няма достатъчно поддържани изходни файлове.");
         return files;
     }
     static List<RevisionInfo> Versions(ProjectLog b){
@@ -107,7 +107,7 @@ partial class Pilot {
         if(b.Generated){
             var next=Path.Combine(Directory.GetParent(b.Folder)!.FullName,"MyApp-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6]);
             Directory.CreateDirectory(next);
-            foreach(var key in new[]{"Program.cs","MyApp.csproj"})File.WriteAllBytes(Path.Combine(next,key),after[key]);
+            foreach(var key in after.Keys.Where(AppFile))File.WriteAllBytes(Path.Combine(next,key),after[key]);
             if(!PilotProject(next))throw new IOException("Невалидна структура на MyApp.");
             var info=Git(Vault(b),Vault(b),"show","-s","--format=%b",target.Hash).ReplaceLineEndings("\n").Split('\n');
             if(info.Length>=2&&Regex.IsMatch(info[1],"^[0-9A-F]{64}$")&&Path.IsPathFullyQualified(info[0])&&!info[0].StartsWith(@"\\")){
@@ -119,7 +119,7 @@ partial class Pilot {
                     }
                 }
             }
-            b.Folder=next;return;
+            b.Folder=next;b.Files=after.Keys.Where(AppFile).ToList();return;
         }
         var changed=Delta(before,after);
         var stash=Path.Combine(root,"ProjectBackups",Guid.NewGuid().ToString("N"));

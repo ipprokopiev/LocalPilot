@@ -175,7 +175,7 @@ partial class Pilot {
     }
     void Inform(string message,bool error=false)=>AskUser(error?Notice.Error:Notice.Info,error?"Действието не успя":"LocalPilot",message,"Разбрах");
     void BuiltProgram(string path){
-        using var dialog=DialogView(Notice.Built,"Програмата е готова","Прегледай Program.cs, преди да стартираш приложението.","Покажи в папката",path);
+        using var dialog=DialogView(Notice.Built,"Програмата е готова","Прегледай кода и отчета, преди да стартираш приложението.","Покажи в папката",path);
         var choice=dialog.ShowDialog(this);
         if(choice is not (DialogResult.OK or DialogResult.Yes))return;
         try{
