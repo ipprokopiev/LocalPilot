@@ -125,6 +125,8 @@ partial class Pilot {
         public void Web(List<WebStep> steps){
             foreach(var s in steps){
                 string title=s.Action switch{
+                    "adapt"=>"Навигация според съдържанието","tab"=>"Нов раздел","switch"=>"Смяна на раздел","compare"=>"Сравнение на раздели",
+                    "vision"=>"Визуален анализ","download"=>"Сваляне на документ","upload"=>"Избор на файл",
                     "open"=>"Отваряне на страница","search" or "google"=>"Търсене","read"=>"Прочит и отговор",
                     "fill"=>"Попълване на поле","click"=>"Натискане на елемент","scroll"=>"Превъртане",
                     "back"=>"Назад","forward"=>"Напред","refresh"=>"Обновяване","list"=>"Преглед на елементите",_=>"Помощ"};

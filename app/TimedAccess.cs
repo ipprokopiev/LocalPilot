@@ -7,17 +7,18 @@ partial class Pilot {
     long untilTick;
     bool usingGrant;
     static string Origin(string address)=>new Uri(address).GetLeftPart(UriPartial.Authority);
+    bool grantMounted;
     void MountGrant(Panel d){
         endGrant.Visible=false;endGrant.Dock=DockStyle.Top;endGrant.Height=38;
         endGrant.BackColor=Color.FromArgb(239,234,255);endGrant.ForeColor=Color.FromArgb(97,48,188);
-        if(endGrant.Parent==null){
+        if(!grantMounted){grantMounted=true;
             endGrant.Click+=(_,_)=>Revoke(true);
             grantTimer.Tick+=(_,_)=>RefreshGrant();
             FormClosed+=(_,_)=>grantTimer.Dispose();
         }
         d.Controls.Add(endGrant);
         endGrant.BringToFront();
-        d.Controls.SetChildIndex(endGrant,4);
+        d.Controls.SetChildIndex(endGrant,4);if(untilTick>Environment.TickCount64)endGrant.Visible=true;
     }
     void Revoke(bool cancel){
         if(untilTick==0)return;

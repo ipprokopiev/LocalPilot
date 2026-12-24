@@ -15,7 +15,7 @@ partial class Pilot {
     record Element(int Id,string Role,string Name,string Href,bool Result);
     static string Clean(string input)=>input.Trim(' ','\n','\r','\t','„','“','”','"','«','»');
     static bool IsWebRequest(string q){
-        if(CartRequest(q))return true;
+        if(CartRequest(q)||Regex.IsMatch(q,@"(?i)^(?:сравни (?:отворените )?раздели|(?:отвори )?нов раздел|превключи (?:към|на) раздел )"))return true;
         return Regex.IsMatch(q,@"(?i)^(?:/web\b|(?:уеб агент|браузър)\s*[:,]|(?:отвори|зареди|посети)\s+(?:сайта\s+)?(?:https?://|www\.|[\w-]+\.[\w-]+|гугъл|google|youtube|уикипедия|wikipedia|github|bing|браузъра|първия резултат)|(?:търси|потърси|намери)\s+(?:в интернет|в браузъра|в google|в bing|в гугъл)\b|(?:превърти|скролни|скролирай|презареди страницата|обобщи страницата|прочети страницата|натисни бутона|натисни връзката)\b)");
     }
     void MarkWeb(string text){
@@ -55,21 +55,6 @@ partial class Pilot {
         if(click.Success)return new("click",Clean(click.Groups[1].Value));
         return null;
     }
-    async Task<List<WebStep>> PlanWeb(string q,string name,CancellationToken ct){
-        var segments=Regex.Split(q,@"(?i)\s*(?:;\s+|,\s*(?:после |след това )?|\s+и\s+(?:после )?)(?=(?:отвори|обобщи|ми кажи|кажи|натисни|потърси|търси|попълни|въведи|превърти|покажи|прочети|преведи|избери|зареди|кликни|върни се)\b)");
-        if(segments.Length>8)throw new Exception("Раздели задачата на части до 8 действия.");
-        var quick=segments.Select(ParseWeb).ToList();
-        if(quick.All(x=>x!=null))return quick.ConvertAll(x=>x!);
-        MarkWeb("Подготвям стъпките за браузъра…");
-        var prompt="Plan this user's browser request. JSON steps, max 6. Only explicit tasks. search: Bing query. open: exact site URL given. click: visible link or button label. scroll: up/down/bottom. back/forward/refresh/list: empty value. read: question for the active page in Bulgarian. For any informational question use read. Never invent addresses. No form filling.";
-        var schema=JsonNode.Parse("""{"type":"object","properties":{"steps":{"type":"array","maxItems":6,"items":{"type":"object","properties":{"action":{"enum":["search","open","click","scroll","back","forward","refresh","list","read"]},"value":{"type":"string"}},"required":["action","value"]}}},"required":["steps"]}""");
-        var json=await Ask(name,[new{role="system",content=prompt},new{role="user",content=q}],false,ct,null,schema);
-        var plan=JsonNode.Parse(json)!["steps"]!.AsArray().Take(6).Select(n=>new WebStep(n!["action"]!.ToString(),n["value"]!.ToString())).ToList();
-        if(plan.Count==0)return [new("help","")];
-        ct.ThrowIfCancellationRequested();
-        if(!ConfirmWebPlan(plan))return [];
-        return plan;
-    }
     async Task WaitPage(CancellationToken ct){
         var wait=Stopwatch.StartNew();
         await Task.Delay(350,ct);
@@ -82,13 +67,14 @@ partial class Pilot {
     }
     const string elementsJs="""
     ()=>{
-      const all=[...document.querySelectorAll('a[href],button,[role="button"],input,textarea')];
+      const all=[...document.querySelectorAll('a[href],button,[role="button"],input,textarea,select')];
       const out=[];
       for(let el of all){
         if(el.disabled||!el.getClientRects().length||getComputedStyle(el).visibility!=='visible')continue;
         let role=el.matches('a[href]')?'link':el.matches('button,[role="button"],input[type=submit],input[type=button]')?'button':'field';
-        if(role==='field' && (!['text','search','textarea'].includes(el.type)||el.readOnly||/password|card|cc-|cvv|otp|passcode|secret|token|password|парола|код за/i.test([el.name,el.id,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' '))))continue;
-        let label=(el.innerText||el.getAttribute('aria-label')||el.title||el.placeholder||el.labels?.[0]?.innerText||(role==='button'?el.value:'')||el.name||'').trim().replace(/\s+/g,' ').slice(0,125);
+        if(role==='field' && (!['text','search','textarea','email','tel','url','number','select-one'].includes(el.type)||el.readOnly||/password|card|cc-|cvv|otp|passcode|secret|token|password|парола|код за/i.test([el.name,el.id,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' '))))continue;
+        let label=((role!=='field'&&el.innerText)||el.getAttribute('aria-label')||el.title||el.placeholder||el.labels?.[0]?.innerText||(role==='button'?el.value:'')||el.name||'').trim().replace(/\s+/g,' ').slice(0,125);
+        if(role==='field'&&/парола|код за|карта|password|card number|cvv|passcode|otp/i.test(label))continue;
         if(!label&&role!=='field')continue;
         out.push({Id:out.length+1,Role:role,Name:label||'Поле',Href:role==='link'?el.href:'',Result:role==='link'&&!!(el.matches('li.b_algo h2 a, .result__a, h3 a')||el.querySelector('h3')),el});
         if(out.length>=180)break;
@@ -116,25 +102,35 @@ partial class Pilot {
         return matches.Count==1?matches[0]:null;
     }
 
-    async Task<bool> SelectWeb(CoreWebView2 core,WebStep step,CancellationToken ct){
+    async Task<bool> SelectWeb(CoreWebView2 core,WebStep step,CancellationToken ct,Element? expected=null){
         bool fill=step.Action=="fill";
         var parts=step.Value.Split('\n',2);var key=parts[0];
         var url=core.Source;
         var version=navigationVersion;
         var items=await Elements(core,ct);
         var item=Locate(items,key,fill);
+        if(expected!=null&&expected!=item)throw new Exception("Елементът се промени преди избора.");
         if(item==null){
             var choices=items.Where(x=>(x.Role=="field")==fill).OrderByDescending(x=>x.Name.Contains(key,StringComparison.OrdinalIgnoreCase)).Take(22);
             Say("LocalPilot","Не открих еднозначно „"+key+"“. Избери по номер, например „натисни 3“.\n"+string.Join("\n",choices.Select(Describe)));return false;
         }
         if(item.Role=="link"&&!ValidUrl(item.Href))throw new Exception("Тази връзка не води към уеб адрес.");
         string value=fill?parts[1]:"";
+        if(!fill&&SensitiveWebAction(item.Name+" "+item.Href))throw new Exception("Това действие може да промени данни или да направи поръчка. Извърши го лично.");
+        if(fill){
+            var select=await core.ExecuteScriptAsync("(()=>{const e=("+elementsJs+")()["+(item.Id-1)+"]?.el;return e?.tagName==='SELECT'?[...e.options].filter(o=>!o.disabled&&o.text.trim().toLowerCase()==="+JsonSerializer.Serialize(value.ToLowerInvariant())+").map(o=>o.value):null})()").WaitAsync(ct);
+            if(select!="null"){
+                var opts=JsonSerializer.Deserialize<string[]>(select);
+                if(opts?.Length!=1)throw new Exception("В списъка липсва еднозначно съвпадение.");
+                value=opts[0];
+            }
+        }
         async Task<bool> Apply(bool commit){
             ct.ThrowIfCancellationRequested();
             if(core.Source!=url||navigationVersion!=version)return false;
             var js="(()=>{const target="+JsonSerializer.Serialize(item)+";const found=("+elementsJs+")()[target.Id-1];"+
             "if(!found||found.Role!==target.Role||found.Name!==target.Name||found.Href!==target.Href)return false;const el=found.el;"+
-            (commit?(fill?"const field=el.tagName==='TEXTAREA'?HTMLTextAreaElement:HTMLInputElement; Object.getOwnPropertyDescriptor(field.prototype,'value').set.call(el,"+JsonSerializer.Serialize(value)+");el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));":"el.click();"):
+            (commit?(fill?"const field=el.tagName==='SELECT'?HTMLSelectElement:el.tagName==='TEXTAREA'?HTMLTextAreaElement:HTMLInputElement; Object.getOwnPropertyDescriptor(field.prototype,'value').set.call(el,"+JsonSerializer.Serialize(value)+");el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));":"el.click();"):
             "el.scrollIntoView({block:'center',behavior:'smooth'});el.animate([{outline:'4px solid #1973ff',outlineOffset:'4px',backgroundColor:'#dbeaff'},{outline:'3px solid #1973ff',outlineOffset:'4px'}],{duration:4500});")+"return true;})()";
             return await core.ExecuteScriptAsync(js).WaitAsync(ct)=="true";
         }
@@ -143,15 +139,20 @@ partial class Pilot {
         await Task.Delay(750,ct);
         if(item.Role=="link"?!ConfirmWebLink(item.Href):!AskUser(Notice.Link,fill?"Да попълня ли полето?":item.Role=="link"?"Да отворя ли връзката?":"Да натисна ли бутона?",
             new Uri(url).Host+" • "+item.Name+(item.Role=="button"?"\nБутонът може да изпрати данни или да промени профила ти.":""),
-            fill?"Попълни":item.Role=="link"?"Отвори":"Натисни",fill?value:item.Role=="link"?item.Href:url))return false;
+            fill?"Попълни":item.Role=="link"?"Отвори":"Натисни",fill?parts[1]:item.Role=="link"?item.Href:url))return false;
         ct.ThrowIfCancellationRequested();
         if(version!=navigationVersion||core.Source!=url)throw new Exception("Страницата се промени. Повтори командата.");
         if(item.Role=="link")core.Navigate(item.Href);
         else if(!await Apply(true))throw new Exception("Елементът се промени. Провери страницата вдясно.");
+        if(fill){
+            await Task.Delay(250,ct);
+            if(version!=navigationVersion||core.Source!=url||await core.ExecuteScriptAsync("("+elementsJs+")()["+(item.Id-1)+"]?.el.value==="+JsonSerializer.Serialize(value)).WaitAsync(ct)!="true")
+                throw new Exception("Не мога да потвърдя стойността на полето. Няма да я въвеждам повторно.");
+        }
         MarkWeb((fill?"Попълних полето • ":item.Role=="link"?"Отварям • ":"Натиснах • ")+item.Name);
-        await WaitPage(ct);return true;
+        await WaitPage(ct);if(item.Role=="link"&&core.Source==item.Href&&url!=core.Source)RememberLink(url,item);return true;
     }
-    const string webHelp="Пиши в чата например „Отвори example.com“, „Потърси в Bing прогноза за Варна“, „Покажи връзките“, „Натисни 3“, „Превърти надолу“ или „Обобщи страницата“. В онлайн магазин опитай „Добави 2 бр. от този продукт в кошницата“ или посочи точното име. Ще поискам потвърждение преди добавяне. За други задачи използвай „Уеб агент“. Не въвеждай пароли и банкови данни в чата.";
+    const string webHelp="Опитай „нов раздел example.com“, „сравни разделите“, „виж екрана“, „качи файл“ или „свали 3 и анализирай“. Пиши в чата например „Отвори example.com“, „Потърси в Bing прогноза за Варна“, „Покажи връзките“, „Натисни 3“, „Превърти надолу“ или „Обобщи страницата“. В онлайн магазин опитай „Добави 2 бр. от този продукт в кошницата“ или посочи точното име. Ще поискам потвърждение преди добавяне. За други задачи използвай „Уеб агент“. Не въвеждай пароли и банкови данни в чата.";
     async Task DriveWeb(string original,string modelName,CancellationToken ct){
         var request=Regex.Replace(original,@"(?i)^(?:/web\b|(?:уеб агент|браузър)\s*[:,])\s*","").Trim();
         usingGrant=false;driving=true;
@@ -169,7 +170,7 @@ partial class Pilot {
                 catch(Exception e){receipt="Спрях преди добавянето. "+e.Message;}
                 if(IsDisposed)return;live.Finish("Незавършено");Say("LocalPilot",receipt);history.Add(new("user",original));history.Add(new("assistant",receipt,live.Final));Persist();return;
             }
-            var steps=await PlanWeb(request==""?"помощ":request,modelName,ct);
+            var steps=WebCommands(request==""?"помощ":request);
             if(steps.Count>0&&steps[0].Action!="help"){live=new(this,modelName,request);live.Web(steps);}
             string result="";
             int i=0;
@@ -188,10 +189,47 @@ partial class Pilot {
                     result="Заредих **"+core.DocumentTitle+"**.";live?.Mark("web"+i,"ok");
                     continue;
                 }
+                if(step.Action=="adapt"){
+                    result=await AdaptWeb(val,modelName,"web"+i,ct);
+                    core=view!.CoreWebView2;
+                    if(live?.Final!=null){Say("LocalPilot",result);history.Add(new("user",original));history.Add(new("assistant",result,live.Final));Persist();return;}
+                    live?.Mark("web"+i,"ok");if(i<steps.Count)Say("LocalPilot",result);continue;
+                }
+                if(step.Action=="tab"){
+                    var target=val==""?null:KnownAddress(val)??throw new Exception("Посочи адрес след „нов раздел“.");
+                    core=await NewWebTab(ct);
+                    if(target!=null){core.Navigate(target);await WaitPage(ct);}
+                    result="Нов раздел · "+(target??"празен");live?.Mark("web"+i,"ok");continue;
+                }
+                if(step.Action=="switch"){
+                    var chosen=webTabs.ElementAtOrDefault(int.Parse(val)-1)??throw new Exception("Няма такъв раздел.");
+                    ActivateWebTab(chosen);core=view!.CoreWebView2??throw new Exception("Изчакай раздела да зареди.");
+                    result="Раздел "+val+" · "+core.DocumentTitle;live?.Mark("web"+i,"ok");continue;
+                }
+                if(step.Action=="compare"){
+                    var loaded=webTabs.Where(t=>!t.Loading&&t.Error==null&&t.Browser.CoreWebView2 is {} c&&ValidUrl(c.Source)).ToArray();
+                    if(loaded.Length<2)throw new Exception("Отвори поне две страници и изчакай да се заредят.");
+                    var approved=loaded.Select(t=>t.Browser.CoreWebView2.Source).ToArray();
+                    if(!AskUser(Notice.Link,"Да сравня ли тези раздели?","Ще подам откъси от страниците на "+modelName+" чрез Ollama.","Сравни",string.Join("\n",loaded.Select(t=>Origin(t.Browser.CoreWebView2.Source)))))throw new OperationCanceledException();
+                    var pages=new List<WebSource>();
+                    foreach(var t in loaded){
+                        var c=t.Browser.CoreWebView2;
+                        if(approved[pages.Count]!=c.Source)throw new Exception("Раздел се промени след потвърждението.");
+                        MarkWeb("Чета "+new Uri(c.Source).Host);
+                        pages.Add(await WebEvidence(c,ct));
+                    }
+                    if(pages.Count(p=>!string.IsNullOrWhiteSpace(p.Text))<2)throw new Exception("Няма две четими страници.");
+                    result=await SummarizeWeb(val,modelName,pages,ct);live?.Mark("web"+i,"ok");continue;
+                }
                 if(!ValidUrl(core.Source)){result="Отвори сайт или задай търсене.\n"+webHelp;break;}
                 browserLanding?.Invoke(false);
                 if(loadingPage)await WaitPage(ct);
                 switch(step.Action){
+                    case "vision":
+                        result=await VisualPage(core,val,ct)??throw new Exception("Не е разрешен визуален анализ или липсва модел за снимки.");break;
+                    case "download":case "upload":
+                        result=await WebFile(core,step,modelName,ct);
+                        if(i<steps.Count)Say("LocalPilot",result);break;
                     case "back":case "forward":case "refresh":
                         MarkWeb(prefix+(step.Action=="refresh"?"Презареждам…":step.Action=="back"?"Връщам се назад…":"Преминавам напред…"));
                         if(step.Action=="refresh")core.Reload();
@@ -211,6 +249,12 @@ partial class Pilot {
                         break;
                     case "click":case "fill":
                         MarkWeb(prefix+"Намирам елемента…");
+                        if(Locate(await Elements(core,ct),val.Split('\n')[0],step.Action=="fill")==null){
+                            result=await AdaptWeb((step.Action=="fill"?"Попълни "+val.Split('\n')[1]+" в поле ":"Намери и отвори ")+val.Split('\n')[0],modelName,"web"+i,ct);
+                            core=view!.CoreWebView2;
+                            if(live?.Final!=null){Say("LocalPilot",result);history.Add(new("user",original));history.Add(new("assistant",result,live.Final));Persist();return;}
+                            break;
+                        }
                         if(!await SelectWeb(core,step,ct)){Say("LocalPilot","Спрях преди действието.");return;}
                         result="Готово • "+core.DocumentTitle;break;
                     case "read":
@@ -227,7 +271,7 @@ partial class Pilot {
                 live?.Mark("web"+i,"ok");
             }
             if(steps.Count==0){Say("LocalPilot","Задачата е отказана.");return;}
-            live?.Finish(ValidUrl(core.Source)?"Готово":"Незавършено");
+            live?.Finish("Готово");
             if(steps[^1].Action!="read"||!ValidUrl(core.Source))Say("LocalPilot",result);
             if(result!=""){history.Add(new("user",original));history.Add(new("assistant",result,live?.Final));Persist();}
         }finally{

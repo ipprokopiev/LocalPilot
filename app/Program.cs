@@ -185,10 +185,12 @@ partial class Pilot:Form{
  }
  Microsoft.Web.WebView2.WinForms.WebView2? view;
  static bool ValidUrl(string url)=>Uri.TryCreate(url,UriKind.Absolute,out var uri)&&uri.Scheme is "http" or "https"&&uri.UserInfo=="";
- async void OpenBrowser(string url=""){
+ async void OpenBrowser(string url="",bool fresh=false){
  CloseTests();
  Side(true);
- if(browserForm!=null&&!browserForm.IsDisposed){browserForm.Focus();if(view?.CoreWebView2!=null&&url!="")view.Source=new Uri(url);return;}
+ if(fresh&&webTabs.Count>=10){Inform("Затвори раздел преди да отвориш нов.");return;}
+ if(!fresh&&browserForm!=null&&!browserForm.IsDisposed){browserForm.Focus();if(view?.CoreWebView2!=null&&url!="")view.Source=new Uri(url);return;}
+ if(browserForm!=null)browserForm.Visible=false;
  var d=browserForm=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,Font=F(16),Padding=new(10)};
  split.Panel2.Controls.Add(d);
  var w=view=new Microsoft.Web.WebView2.WinForms.WebView2{Dock=DockStyle.Fill,CreationProperties=new(){UserDataFolder=Path.Combine(root,"WebProfile")}};
@@ -219,7 +221,10 @@ partial class Pilot:Form{
  start.Controls.Add(center);start.Resize+=(_,_)=>ArrangeStart();
  d.Controls.AddRange([start,w,top,bottom,tabs]);MountGrant(d);top.Visible=bottom.Visible=w.Visible=false;start.Enabled=false;ArrangeStart();
  void Landing(bool show){start.Visible=show;w.Visible=top.Visible=bottom.Visible=!show;if(show){title.Text="Нов раздел";query.Clear();query.Focus();}}
- browserLanding=Landing;home.Click+=(_,_)=>Landing(true);
+ var tab=new WebTab(d,w,Landing,title);
+ webTabs.Add(tab);browserLanding=Landing;loadingPage=false;pageFailure=null;navigationVersion++;
+ MountTabs(tab,tabs);
+ home.Click+=(_,_)=>{if(!driving)Landing(true);};
  search.Click+=(_,_)=>{if(query.Text.Trim()=="")return;addr.Text=query.Text;Landing(false);go.PerformClick();};
  query.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;search.PerformClick();}};
  try{
@@ -227,10 +232,10 @@ partial class Pilot:Form{
  core.Settings.AreHostObjectsAllowed=false;
  core.PermissionRequested+=(_,e)=>e.State=Microsoft.Web.WebView2.Core.CoreWebView2PermissionState.Deny;
  core.DocumentTitleChanged+=(_,_)=>title.Text=core.DocumentTitle;
- core.NavigationStarting+=(_,e)=>{if(!ValidUrl(e.Uri)){e.Cancel=true;return;}navigationVersion++;loadingPage=true;pageFailure=null;Landing(false);};
- core.NavigationCompleted+=(_,e)=>{loadingPage=false;pageFailure=e.IsSuccess||e.WebErrorStatus==Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled?null:e.WebErrorStatus.ToString();};
+ core.NavigationStarting+=(_,e)=>{if(!ValidUrl(e.Uri)){e.Cancel=true;return;}tab.Loading=true;tab.Error=null;if(view==w){navigationVersion++;loadingPage=true;pageFailure=null;}Landing(false);};
+ core.NavigationCompleted+=(_,e)=>{tab.Loading=false;tab.Error=e.IsSuccess||e.WebErrorStatus==Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled?null:e.WebErrorStatus.ToString();if(view==w){loadingPage=false;pageFailure=tab.Error;}};
  core.DownloadStarting+=(_,e)=>{if(driving)e.Cancel=true;};
- core.NewWindowRequested+=(_,e)=>{e.Handled=true;if(ValidUrl(e.Uri))core.Navigate(e.Uri);};
+ core.NewWindowRequested+=(_,e)=>{e.Handled=true;if(view==w&&!driving&&e.IsUserInitiated&&ValidUrl(e.Uri))OpenBrowser(e.Uri,true);};
  core.SourceChanged+=(_,_)=>addr.Text=core.Source;
  back.Click+=(_,_)=>{if(core.CanGoBack)core.GoBack();};forward.Click+=(_,_)=>{if(core.CanGoForward)core.GoForward();};
  go.Click+=(_,_)=>{var t=addr.Text.Trim();if(t=="")return;
@@ -273,7 +278,7 @@ partial class Pilot:Form{
  finally{d.Disposed-=cancel;if(!d.IsDisposed){ask.Enabled=true;ask.Text="Попитай AI";}}
  };
  start.Enabled=true;if(url.Length>0)core.Navigate(url);else query.Focus();
- }catch(Exception e){if(!d.IsDisposed){Inform(e.Message,true);d.Dispose();Side(false);}}
+ }catch(Exception e){if(!d.IsDisposed){Inform(e.Message,true);RemoveWebTab(tab);}}
  }
 
  sealed class CodeKey:Key{
