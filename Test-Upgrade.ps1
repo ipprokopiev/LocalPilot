@@ -46,6 +46,28 @@ $setup=[Reflection.Assembly]::LoadFrom($exe).GetType("Setup")
 $setup.GetField("root",$flags).SetValue($null,$sandbox.FullName)
 $setup.GetField("target",$flags).SetValue($null,$target)
 $setup.GetMethod('deploy',$flags).Invoke($null,@())
+$links=$setup.GetMethod('links',$flags)
+if($links){
+    $start=[IO.Path]::Combine($sandbox.FullName,'Меню Старт')
+    $desktop=[IO.Path]::Combine($sandbox.FullName,'Работен плот')
+    $shell=New-Object -ComObject Shell.Application
+    foreach($pass in 1,2){
+        $links.Invoke($null,@($start,$true))
+        $links.Invoke($null,@($desktop,$false))
+        foreach($dir in $start,$desktop){
+            $names=@('LocalPilot.lnk')
+            if($dir -eq $start){$names+='LocalPilot Диагностика.lnk'}
+            if(@(Get-ChildItem -LiteralPath $dir -Filter *.lnk).Count -ne $names.Count){throw 'Wrong shortcut count'}
+            foreach($name in $names){
+                $item=$shell.NameSpace($dir).ParseName($name)
+                $lnk=$item.GetLink
+                $expected=if($name -eq 'LocalPilot.lnk'){''}else{'--diagnostics'}
+                if($lnk.Path -ne "$target\LocalPilot.exe" -or $lnk.WorkingDirectory -ne $target -or $lnk.Arguments -ne $expected){throw "Invalid shortcut $name"}
+            }
+        }
+    }
+    Write-Host 'PASS Unicode Start menu, diagnostics and desktop shortcuts, including overwrite'
+}
 if((Get-Content "$target\.lp-installed") -ne "$version"){throw 'Wrong version'}
 if((Get-Content "$profile\test.txt") -ne 'preserve'){throw 'Profile modified'}
 $files=Get-ChildItem "$new\LocalPilot" -File -Recurse

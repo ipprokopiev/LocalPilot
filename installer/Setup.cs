@@ -12,6 +12,9 @@ using System.Linq;
 using System.Web.Script.Serialization;
 using System.Security.Cryptography;
 using Microsoft.Win32;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 
 [assembly: AssemblyVersion("__VERSION__.0")]
 [assembly: AssemblyTitle("LocalPilot Setup")]
@@ -63,14 +66,60 @@ class Setup : Form {
  }}
  foreach(var f in new[]{"LocalPilot.exe","coreclr.dll","WebView2Loader.dll"})if(!File.Exists(Path.Combine(dir,f)))throw new InvalidDataException(f);
  }
+ // IShellLinkW uses Unicode for both the target and the working directory.
+ [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface IShellLinkW {
+    void GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int size,IntPtr data,uint flags);
+    void GetIDList(out IntPtr list);
+    void SetIDList(IntPtr list);
+    void GetDescription([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder value,int size);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string value);
+    void GetWorkingDirectory([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder value,int size);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string value);
+    void GetArguments([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder value,int size);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string value);
+    void GetHotkey(out short key);
+    void SetHotkey(short key);
+    void GetShowCmd(out int cmd);
+    void SetShowCmd(int cmd);
+    void GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder file,int size,out int index);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string file,int index);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path,uint reserved);
+    void Resolve(IntPtr owner,uint flags);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string value);
+ }
+ static IShellLinkW newLink()=> (IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
  static void link(Environment.SpecialFolder folder){
- string path=Environment.GetFolderPath(folder)+@"\LocalPilot.lnk";
- shortcut(path);
- if(folder==Environment.SpecialFolder.Programs)
- shortcut(Path.Combine(Environment.GetFolderPath(folder),"LocalPilot Диагностика.lnk"),"--diagnostics");}
+    links(Environment.GetFolderPath(folder,Environment.SpecialFolderOption.Create),folder==Environment.SpecialFolder.Programs);
+ }
+ static void links(string directory,bool diagnostics){
+    if(string.IsNullOrEmpty(directory))throw new IOException("Windows не върна папка за преките пътища.");
+    Directory.CreateDirectory(directory);
+    shortcut(Path.Combine(directory,"LocalPilot.lnk"));
+    if(diagnostics)shortcut(Path.Combine(directory,"LocalPilot Диагностика.lnk"),"--diagnostics");
+ }
  static void shortcut(string path,string arguments=""){
- dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
- dynamic l=shell.CreateShortcut(path);l.TargetPath=target+@"\LocalPilot.exe";l.Arguments=arguments;l.WorkingDirectory=target;l.Save();}
+    string exe=Path.Combine(target,"LocalPilot.exe");
+    var link=newLink();
+    try{
+        link.SetPath(exe);link.SetWorkingDirectory(target);link.SetArguments(arguments);
+        ((IPersistFile)link).Save(path,true);
+    }finally{Marshal.FinalReleaseComObject(link);}
+    var check=newLink();
+    try{
+        ((IPersistFile)check).Load(path,0);
+        var file=new StringBuilder(32768);var args=new StringBuilder(1024);
+        check.GetPath(file,file.Capacity,IntPtr.Zero,4);check.GetArguments(args,args.Capacity);
+        if(!string.Equals(file.ToString(),exe,StringComparison.OrdinalIgnoreCase)||args.ToString()!=arguments)
+            throw new IOException("Невалиден пряк път: "+path);
+    }finally{Marshal.FinalReleaseComObject(check);}
+ }
+ static void installLinks(bool desktop){
+    foreach(var folder in desktop?new[]{Environment.SpecialFolder.Programs,Environment.SpecialFolder.DesktopDirectory}:new[]{Environment.SpecialFolder.Programs}){
+        try{link(folder);}
+        catch(Exception ex){MessageBox.Show("LocalPilot е инсталиран. Не успях да създам всички преки пътища.\n\nМожеш да го отвориш от:\n"+Path.Combine(target,"LocalPilot.exe")+"\n\n"+ex.GetBaseException().Message,"LocalPilot",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    }
+ }
  static void verifyLaunch(string folder,string version){
  var start=new ProcessStartInfo(Path.Combine(folder,"LocalPilot.exe"),"--verify-install "+version){
  WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true};
@@ -192,8 +241,8 @@ class Setup : Form {
  }
  if(installNow){
  report("Инсталирам LocalPilot __VERSION__…");
- await Task.Run(()=>deploy());link(Environment.SpecialFolder.Programs);if(desktop.Checked)link(Environment.SpecialFolder.DesktopDirectory);
- done=true;start.Text="Отвори LocalPilot";report(reboot?"Инсталацията завърши. Рестартирай Windows преди първото стартиране.":"Готово! Ще намериш LocalPilot и в менюто „Старт“.",100);
+ await Task.Run(()=>deploy());installLinks(desktop.Checked);
+ done=true;start.Text="Отвори LocalPilot";report(reboot?"Инсталацията завърши. Рестартирай Windows преди първото стартиране.":"Готово! LocalPilot е инсталиран.",100);
  }else report("Инсталация за текущия потребител. За .NET и Git Windows може да поиска администраторски права.",0);
  }catch(Exception ex){
  string err=ex.GetBaseException().Message;
@@ -213,16 +262,13 @@ class Setup : Form {
  string marker=Path.Combine(target,".lp-installed");
  if(File.Exists(marker)&&Version.Parse(File.ReadAllText(marker))>=Version.Parse("__VERSION__"))return 0;
  deploy();
- link(Environment.SpecialFolder.Programs);
+ installLinks(false);
  return 0;
  }catch(Exception e){MessageBox.Show("Не успях да обновя LocalPilot. "+e.Message,"Обновяване");return 1;}
  }
  if(args.Length==2&&args[0]=="--verify"){
  try{string dir=Path.GetFullPath(args[1]);if(Directory.Exists(dir))return 2;
- root=dir+".stage";target=dir;deploy();shortcut(dir+".lnk");if(!File.Exists(dir+".lnk"))return 5;
- shortcut(dir+"-diagnostics.lnk","--diagnostics");
- dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
- if(shell.CreateShortcut(dir+"-diagnostics.lnk").Arguments!="--diagnostics")return 6;
+ root=dir+".stage";target=dir;deploy();links(dir+".links",true);
  using(var form=new Setup())using(var bmp=new Bitmap(form.Width,form.Height)){form.Opacity=0;form.ShowInTaskbar=false;form.Show();Application.DoEvents();while(form.busy){Application.DoEvents();System.Threading.Thread.Sleep(20);}if(!form.start.Enabled)return 7;form.DrawToBitmap(bmp,new Rectangle(Point.Empty,form.Size));form.Close();bmp.Save(dir+".png");}
  File.WriteAllText(dir+".txt",string.Join(",",scan())+" "+sdkFile()["url"]);if(ollama()!=null)verify(ollama(),"Ollama Inc.");verify(dotnet,"Microsoft Corporation");try{verify(dotnet,"Ollama Inc.");return 3;}catch(Exception ex){if(!ex.Message.EndsWith(" 1"))throw;}return 0;}
  catch(Exception e){Console.Error.WriteLine(e);return 1;}}
