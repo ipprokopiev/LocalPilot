@@ -39,6 +39,25 @@ partial class Pilot {
             foreach(string text in new[]{"startup","ui.recovered","model.waiting","model.end","task.error","CS0103","repair.duplicate","shutdown"})
                 Require(report.Contains(text),text);
             Require(!report.Contains("PRIVATE_DATA")&&!report.Contains(root),"no model alias, source, paths or error message");
+            var packet=Support.Prepare(report,false);
+            Require(!packet.Body.Contains("ui.unresponsive")&&!packet.WebUrl.Contains("PRIVATE_DATA"),"issue contains encrypted report only");
+            var result=Support.Post(packet,(args,input)=>{
+                Require(input==packet.Body&&args.SequenceEqual(new[]{"issue","create","--repo","github.com/ipprokopiev/LocalPilot","--title",packet.Title,"--body-file","-"}),"GitHub destination and stdin");
+                return Task.FromResult(Support.Issues+"/42");
+            }).GetAwaiter().GetResult();
+            Require(result==42,"issue confirmation");
+            string large=Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(200000))+"\nLATEST_EVENT";
+            var web=Support.Prepare(large,true);
+            var cli=Support.Prepare(large,false);
+            Require(web.Shortened&&web.WebUrl.Length<6000&&cli.Shortened&&cli.Body.Length<64000,"size limits");
+            if(Support.Owner){
+                Require(Support.Open(packet.Body)==report,"read exact report on owner's PC");
+                Require(Support.Open(web.Body).EndsWith("LATEST_EVENT")&&Support.Open(cli.Body).EndsWith("LATEST_EVENT"),"preserve newest entries");
+                bool rejected=false;
+                try{Support.Open(packet.Body[..^8]+"AAAAAAAA");}
+                catch(System.Security.Cryptography.CryptographicException){rejected=true;}
+                Require(rejected,"reject changed report");
+            }
             Require(!File.Exists(old)&&File.Exists(Path.Combine(Diagnostics.Folder,"unrelated.log")),"retention only touches managed logs");
             using(var window=new DiagnosticReport()){
                 window.ShowInTaskbar=false;window.Opacity=0;window.Show();

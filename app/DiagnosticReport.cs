@@ -28,7 +28,7 @@ partial class Pilot {
         return text.ToString();
     }
 
-    sealed class DiagnosticReport : Form {
+    sealed partial class DiagnosticReport : Form {
         readonly TextBox preview=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,
             BorderStyle=BorderStyle.None,Font=new Font("Consolas",10),BackColor=soft,ForeColor=ink,Dock=DockStyle.Fill};
         readonly Label note=new(){Dock=DockStyle.Top,Height=54,ForeColor=muted,Font=F(15)};
@@ -42,11 +42,20 @@ partial class Pilot {
             var heading=new Label{Text="Диагностика на LocalPilot",Font=F(24,true),Dock=DockStyle.Top,Height=46};
             var actions=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=60,Padding=new Padding(0,14,0,0),WrapContents=false,FlowDirection=FlowDirection.RightToLeft};
             var folder=Btn("Папка с логове");var refresh=Btn("Обнови");
-            save.BackColor=blue;save.ForeColor=Color.White;
-            actions.Controls.AddRange([save,refresh,folder]);
+            folder.Width=150;refresh.Width=100;save.Width=145;
+            submit.BackColor=blue;submit.ForeColor=Color.White;submit.Width=210;
+            actions.Controls.AddRange([submit,save,refresh,folder]);
+            submit.Click+=async(_,_)=>await SendReport(actions);
             var card=new Panel{Dock=DockStyle.Fill,BackColor=soft,Padding=new Padding(14)};
             card.Controls.Add(preview);
             Controls.AddRange([card,actions,note,heading]);
+            if(Support.Owner){
+                var inbox=Btn("Получени отчети");inbox.Dock=DockStyle.Right;
+                var header=new Panel{Dock=DockStyle.Top,Height=50};
+                heading.Dock=DockStyle.Fill;
+                header.Controls.AddRange([heading,inbox]);Controls.Add(header);
+                inbox.Click+=(_,_)=>ShowInbox();
+            }
             refresh.Click+=(_,_)=>LoadReport();
             folder.Click+=(_,_)=>{
                 try{
@@ -68,10 +77,10 @@ partial class Pilot {
         void LoadReport(){
             try{
                 var report=ReadReport();
-                save.Enabled=report.Length!=0;
+                save.Enabled=report.Length!=0;submit.Enabled=save.Enabled&&report!=submitted;
                 note.Text=save.Enabled?"Прегледай последните събития и запази TXT файл за поддръжката. Отчетът не включва чатове, код или снимки. Нищо не се изпраща автоматично.":"Няма скорошни записи. Стартирай LocalPilot и натисни „Обнови“.";
                 preview.Text=report;preview.SelectionStart=report.Length;preview.ScrollToCaret();
-            }catch(Exception e){note.Text="Не успях да прочета журналите. "+e.Message;save.Enabled=false;preview.Clear();}
+            }catch(Exception e){note.Text="Не успях да прочета журналите. "+e.Message;save.Enabled=submit.Enabled=false;preview.Clear();}
         }
     }
 }
