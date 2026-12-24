@@ -82,7 +82,16 @@ partial class Pilot {
                 Console.WriteLine(f.history.Last().content);
                 CheckWeb(core.Source=="https://one.test/offer"&&f.history.Last().content.Replace(',','.').Contains("10.50"),"adaptive navigation and evidence");
                 CheckWeb(f.ReadRoutes().Count==1&&!File.ReadAllText(f.WebMemoryFile).Contains("one.test"),"per-site route memory");
-                if(real)return;
+                CheckWeb(!f.history.Last().content.Contains("42")&&f.history.Last().content.Contains("21.00 €/kg"),"old price excluded from direct reply");
+                var evidence=await WebEvidence(core,ct);
+                CheckWeb(!evidence.Text.Contains("42"),"old price excluded from model context");
+                if(real){
+                    var answer=await f.SummarizeWeb("Обобщи с едно изречение актуалната цена на опаковката и доставката.",name,[evidence],ct);
+                    Console.WriteLine(answer);
+                    var reply=answer.Split("**Данни от страниците**")[0];
+                    CheckWeb(!reply.Contains("42")&&reply.Replace(',','.').Contains("10.5"),"Ollama answer without stale price");
+                    return;
+                }
                 await f.DriveWeb("/web отвори one.test",name,ct);
                 await f.DriveWeb("/web намери описанието на продукта",name,ct);
                 CheckWeb(handler.Steps.Count==0&&core.Source=="https://one.test/offer","invalid suggestion, replan and successful retry");
@@ -106,7 +115,7 @@ partial class Pilot {
                 var second=await f.NewWebTab(ct);
                 Fixture(second);second.Navigate("https://two.test/offer");await f.WaitPage(ct);
                 await f.DriveWeb("/web сравни разделите",name,ct);
-                CheckWeb(handler.Context.Contains("one.test")&&handler.Context.Contains("two.test")&&handler.Context.Contains("Доставка")&&handler.Context.Contains("21.00 €/kg")&&handler.Context.Contains("Black, White"),"cross-store comparison");
+                CheckWeb(!handler.Context.Contains("42")&&handler.Context.Contains("one.test")&&handler.Context.Contains("two.test")&&handler.Context.Contains("Доставка")&&handler.Context.Contains("21.00 €/kg")&&handler.Context.Contains("Black, White"),"cross-store comparison");
                 await f.DriveWeb("/web превключи на раздел 1",name,ct);
                 CheckWeb(f.view?.CoreWebView2==core&&await core.ExecuteScriptAsync("document.querySelector('input').value==='Варна'")=="true","tab state");
                 f.RemoveWebTab(f.webTabs[1]);
