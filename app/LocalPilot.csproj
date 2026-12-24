@@ -3,7 +3,7 @@
   <PropertyGroup>
     <ApplicationIcon>Pilot.ico</ApplicationIcon><OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>10.3.1</Version><Nullable>enable</Nullable>
+    <Version>10.4.0</Version><Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>

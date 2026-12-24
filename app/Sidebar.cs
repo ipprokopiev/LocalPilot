@@ -81,13 +81,15 @@ partial class Pilot {
         searchField.Controls.Add(filterThreads);
         filterThreads.TextChanged+=(_,_)=>RefreshThreads();strip.Controls.Add(searchField);
         threads.Width=264;threads.BackColor=strip.BackColor;strip.Controls.Add(threads);
-        var desktopKey=Btn("Управлявай прозорец");desktopKey.Width=260;desktopKey.Margin=new(2,2,0,2);desktopKey.BackColor=Color.FromArgb(235,231,255);desktopKey.ForeColor=Color.FromArgb(76,51,170);
-        desktopKey.Click+=(_,_)=>{
+        var desktopKey=Btn("Windows и приложения");desktopKey.Width=260;desktopKey.Margin=new(2,2,0,2);desktopKey.BackColor=Color.FromArgb(235,231,255);desktopKey.ForeColor=Color.FromArgb(76,51,170);
+        desktopKey.Click+=async(_,_)=>{
+            if(active!=null)return;
+            if(input.TextLength==0&&documents.Count==0&&photo==null){input.Text="/pc";await Run();return;}
             if(!DesktopRequest(input.Text))input.Text="/pc "+input.Text;
             input.Focus();input.SelectionStart=input.TextLength;
             status.Text="Например /pc натисни бутона Добави • Enter за избор на прозорец";
         };
-        tips.SetToolTip(desktopKey,"/pc • преглед и действия в избран прозорец. Ctrl + Alt + F8 спира задачата.");
+        tips.SetToolTip(desktopKey,"/pc • управление на приложения, прозорци и прехвърляне на текст. Ctrl + Alt + F8 спира задачата.");
         strip.Controls.Add(desktopKey);
         foreach(var box in new[]{save,agent}){box.Font=F(14);box.Margin=new(7,4,0,3);strip.Controls.Add(box);}
         void ResizeList(){threads.Height=Math.Max(100,strip.ClientSize.Height-262-(resumeKey.Visible?44:0));}

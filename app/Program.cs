@@ -1556,14 +1556,16 @@ window.chrome.webview.postMessage("ready");
  if(desktop&&photo!=null){Inform("Премахни снимката преди управление на прозорец.");return;}
  bool testingProject=search==null&&IsTest(input.Text);
  bool followApp=(recentApp!=null||book!=null&&projectChosen)&&photo==null&&search==null&&FollowUp(input.Text);
- bool editing=newScript==null&&search==null&&(IsEdit(input.Text)||testingProject||followApp);
+ bool editing=!desktop&&newScript==null&&search==null&&(IsEdit(input.Text)||testingProject||followApp);
  if(editing){
  if(photo!=null){Inform("Махни снимката преди редактиране на проект.");return;}
  if(recentApp==null&&!projectChosen&&!ChooseProject())return;
  if(!followApp&&!testingProject&&input.Text.Trim().Length<=5){status.Text="След /edit опиши желаната промяна.";return;}
  }
- var job=desktop?Job.Vision:editing||resuming||newScript!=null?Job.Code:Classify(search??input.Text.Trim(),search!=null);
- if(Pick(job) is not string name){Inform(Unavailable(job));return;}
+ bool localPc=desktop&&NativeCommand(input.Text)!=null;
+ var job=localPc?Job.PC:desktop?Job.Vision:editing||resuming||newScript!=null?Job.Code:Classify(search??input.Text.Trim(),search!=null);
+ string? name=localPc?"Windows":Pick(job);
+ if(name==null){Inform(Unavailable(job));return;}
  if(job==Job.Code&&InAuto)name=ResolveAgent(AgentRole.Writer,name);
  name=SelectForLoad(name,job);
  assignedName=name;SyncPicker();

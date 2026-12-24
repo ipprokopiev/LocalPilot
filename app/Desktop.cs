@@ -19,7 +19,7 @@ partial class Pilot {
         base.WndProc(ref m);
     }
     sealed record DesktopTarget(nint Handle,uint Pid,string Title){
-        public override string ToString()=>Title+"   ·   "+Pid;
+        public override string ToString()=>(WindowTests.Minimized(this)?"↓  ":"")+Title+"   ·   "+Pid;
     }
     sealed record DesktopPart(int Id,nint Handle,string Role,string Name,Rectangle Box){
         public override string ToString()=>Id+" · "+Role+(Name==""?"":" „"+Name+"“");
@@ -32,10 +32,10 @@ partial class Pilot {
         [DllImport("user32.dll")]static extern bool IsIconic(nint h);
         [DllImport("user32.dll")]static extern bool IsChild(nint parent,nint h);
         static string Title(nint h){var b=new StringBuilder(240);GetWindowText(h,b,b.Capacity);return b.ToString();}
-        public static List<DesktopTarget> Targets(){
+        public static List<DesktopTarget> Targets(bool includeMinimized=false){
             var targets=new List<DesktopTarget>();
             EnumWindows((h,_)=>{
-                if(IsWindowVisible(h)&&IsWindowEnabled(h)&&!IsIconic(h)&&GetWindowThreadProcessId(h,out var pid)!=0&&pid!=Environment.ProcessId){
+                if(IsWindowVisible(h)&&IsWindowEnabled(h)&&(includeMinimized||!IsIconic(h))&&GetWindowThreadProcessId(h,out var pid)!=0&&pid!=Environment.ProcessId){
                     var title=Title(h);
                     if(!string.IsNullOrWhiteSpace(title)&&ClassOf(h) is not ("PROGMAN" or "SHELL_TRAYWND" or "WORKERW"))
                         targets.Add(new(h,pid,title));
@@ -145,7 +145,7 @@ partial class Pilot {
         form.Controls.AddRange([title,note,list,stop,refresh,cancel,ok]);form.CancelButton=cancel;
         return DesktopConfirm(form,ct)?list.SelectedItem as DesktopTarget:null;
     }
-    static bool DesktopRequest(string s)=>Regex.IsMatch(s.Trim(),@"(?i)^(?:/pc\b|(?:компютър|управление на pc)\s*[:,])");
+    static bool DesktopRequest(string s)=>Regex.IsMatch(s.Trim(),@"(?i)^(?:/pc\b|pc/|/рс\b|рс/|(?:компютър|управление на pc)\s*[:,])");
     static bool ObservationOnly(string task)=>Regex.IsMatch(task,
         @"(?i)^(?:как\w*|кой|коя|кое|кои|колко|къде|защо|виж|прочети|обобщи|опиши|провери|разгледай|анализирай|what|read|describe|explain)\b|\b(?:само (?:прочети|наблюдавай|виж|преглед)|без (?:промени|действия)|не (?:натискай|променяй|пиши)|read.only)\b");
     static DesktopStep? DirectStep(string task,List<DesktopPart> parts){
@@ -172,13 +172,14 @@ partial class Pilot {
         return JsonSerializer.Deserialize<DesktopStep>(raw)??throw new InvalidDataException("Неясен отговор за прозореца.");
     }
     async Task DriveDesktop(string original,string modelName,CancellationToken ct){
-        string task=Regex.Replace(original,@"(?i)^(?:/pc\b|(?:компютър|управление на pc)\s*[:,])","").Trim();
+        string task=PcText(original);
         if(task=="")task="покажи прозореца";
         var hwnd=Handle;
         if(!RegisterHotKey(hwnd,PanicKey,0x4003,(uint)Keys.F8))throw new IOException("Ctrl + Alt + F8 е заето. Управлението не е стартирано.");
         desktopStatus="Избери прозорец";
         var actions=new List<string>();
         try{
+            if(NativeCommand(original) is {} local){await RunWindowsCommand(local,original,ct);return;}
             var target=SelectDesktop(modelName,ct);
             if(target==null){Say("LocalPilot","Отказано. Не е заснет прозорец.");return;}
             live=new(this,modelName,task);
