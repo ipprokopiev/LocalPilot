@@ -1101,7 +1101,7 @@ window.chrome.webview.postMessage("ready");
  work?.SyncGenerated(code);
  }
  if(existingCode==null){await Generate(false);if(string.IsNullOrWhiteSpace(code))throw new InvalidDataException("Празен код.");work?.Mark("code","ok");}else code=existingCode;
- int tries=0,bestCount=int.MaxValue,bestSyntax=int.MaxValue,stalled=0;
+ int bestCount=int.MaxValue,bestSyntax=int.MaxValue,stalled=0;
  Fault[] bestFaults=[];
  TestResult? bestTest=null;
  TestResult? conditionBaseline=null;
@@ -1115,11 +1115,27 @@ window.chrome.webview.postMessage("ready");
  }
  var state=new RepairState(work?.TeamModels??[name]);
  string analysis="",analyzed="",analysisModel="";
- int limit=PatchBatch,rejected=0;
+ int rejected=0;
  bool pendingPatch=false;
- bool? testing=null;int bestStage=3;
+ bool? testing=null;int bestStage=int.MaxValue;
  string bestLog="",bestCode=code,bestErrors="",feedback="",compileMessage="Компилирам "+app+".exe…";
- var previous=new HashSet<string>{code};
+ var previous=new RepairBook();previous.Add(code);
+ int tries=previous.Checked,limit=previous.Limit;
+ var references=new RepairDocs();
+ var baseline=Modules(code,false);
+ string author="Roslyn";
+ void Score(int stage,int count,bool rollback,string reason,Dictionary<string,string> files,string findings=""){
+    var delta=RepairBook.Delta(baseline,files);
+    var message=$"Поправка {tries}/{limit} · {author} · "+RepairBook.Progress(bestStage,stage,bestCount,count)+
+        $" · файлове {delta.files} · редове ≈{delta.lines} · "+reason;
+    Diagnostics.Outcome(stage,count,rollback,delta.files,delta.lines);
+    Record(message);work?.Mark("evaluation","ok",message);
+    if(count>0||rollback){
+        if(findings!="")Record(findings);
+        previous.Failed(delta.example+" | "+findings+" | "+reason+" | "+Clip(errors,140));
+    }
+    author="Roslyn";
+ }
  WorkPlan.Review? acceptedReview=null;
  string? acceptedSource=null;
  TestResult? acceptedTest=null;
@@ -1140,6 +1156,7 @@ window.chrome.webview.postMessage("ready");
  work?.Draft(code,question);ct.ThrowIfCancellationRequested();
  work?.Start("build");tell(compileMessage);
  var modules=Modules(code,preferModules);
+ if(!pendingPatch&&!verifyingGap)baseline=modules;
  var bracketInfo=BracketReport(ParseProgram(code));
  if(bracketInfo!="")Record(bracketInfo);
  if(modules.Count>1){work?.Mark("modules","active","Компилирам · "+string.Join(", ",modules.Keys));Record("Модули • "+string.Join(", ",modules.Keys));}
@@ -1174,7 +1191,8 @@ window.chrome.webview.postMessage("ready");
  try{result=await Task.Run(()=>WindowTests.Run(exe,question,ct,session!,app),ct);}
  catch(NoCoverage e){
  work?.Mark("test","unknown","Без функционална проверка");Record(e.Message);File.AppendAllText(Path.Combine(temp,"tests.txt"),"Без функционална проверка • "+e.Message+"\n");
- if(bestStage==0&&bestFaults.All(f=>!f.Detail.Contains("Layout:")))throw new InvalidOperationException("Не успях да потвърдя поправката. "+e.Message+"\nОтчет • "+Path.Combine(temp,"tests.txt"));
+ if(bestStage==0||verifyingGap&&acceptedTest?.Passed==true)
+    result=new(false,"Липсва функционална проверка","FAIL Missing coverage","Missing previously passing test coverage",1);
  }
  if(result?.Failure.StartsWith("Layout:")==true){
     var saved=layoutBackup.Save(exe,code,result.Failure);
@@ -1197,9 +1215,14 @@ window.chrome.webview.postMessage("ready");
  }
  }
  ct.ThrowIfCancellationRequested();
- if(pendingPatch && (build.code==0&&File.Exists(exe)||build.log.Contains("error CS")||build.log.Contains("error LP"))){
+ if(result?.Passed==true&&RepairBook.Lost(verifyingGap?acceptedTest:bestTest,result)){
+    result=new(false,"Липсва предишна успешна проверка",result.Log,"Missing previously passing test coverage",1);
+    build=(1,build.log+"\nProgram.cs(1,1): error LP200: Missing previously passing test coverage");
+ }
+ bool evaluated=previous.Verify(pendingPatch,build.code==0&&File.Exists(exe),build.log);
+ if(evaluated){
     pendingPatch=false;watch.Applied();
-    tries++;Diagnostics.Repair(tries,rejected,state.Level);
+    tries=previous.Checked;Diagnostics.Repair(tries,rejected,state.Level);
     Record($"Проверени поправки • {tries}/{limit} · отхвърлени предложения • {rejected}");
     work?.Mark("repair","ok",$"Проверени поправки • {tries}/{limit}");
  }
@@ -1209,8 +1232,11 @@ window.chrome.webview.postMessage("ready");
     var audit=acceptedSource==code?acceptedReview!:await work.Audit(code,ct);
     if(verifyingGap && (!audit.BetterThan(acceptedReview!) || acceptedTest?.Passed==true && result?.Passed!=true)){
         Record("Няма потвърдено подобрение. Връщам последния работещ код.");
-        code=acceptedSource!;verifyingGap=false;work.SyncGenerated(code);continue;
+        Score(0,0,true,"Връщам кода · няма потвърдено подобрение",modules);
+        code=acceptedSource!;verifyingGap=false;work.SyncGenerated(code);work.Draft(code,question);continue;
     }
+    if(evaluated)Score(result==null?3:0,0,false,result?.Summary??"Компилирано без функционална проверка",modules);
+    baseline=modules;
     verifyingGap=false;acceptedReview=audit;acceptedSource=code;acceptedTest=result;
     string report=work.Report(audit,modules);
     File.WriteAllText(Path.Combine(temp,"requirements.txt"),report);
@@ -1226,7 +1252,7 @@ window.chrome.webview.postMessage("ready");
         if(extra==null||SyntaxErrors(extra.Code)>0||!previous.Add(extra.Code)){
             rejected++;Diagnostics.Repair(tries,rejected,state.Level);Record("Неприложено предложение за изискване "+(missing+1));continue;
         }
-        verifyingGap=true;pendingPatch=true;code=extra.Code;work.SyncGenerated(code);
+        author=work.Reviewer;verifyingGap=true;pendingPatch=true;code=extra.Code;work.SyncGenerated(code);
         patch?.Invoke(new(tries+1,Diff:extra.Diff,Source:code));Record(extra.Diff);
         compileMessage="Компилирам и проверявам допълнението…";break;
     }
@@ -1243,6 +1269,8 @@ window.chrome.webview.postMessage("ready");
  }
  if(verifyingGap){
     Record("Допълнението не премина проверките. "+Clip(build.log,800));
+    Score(RepairBook.Stage(result,SyntaxErrors(code)),result?.FailCount??ReadFaults(build.log).Length,true,"Връщам работещата версия",modules);
+    work?.Draft(acceptedSource!,question);
     code=acceptedSource!;verifyingGap=false;pendingPatch=false;work?.SyncGenerated(code);continue;
  }
  if(result==null)work?.Mark("build","fail");
@@ -1255,14 +1283,22 @@ window.chrome.webview.postMessage("ready");
  bool changeLayout=result!=null&&layoutWatch.Observe(result.Failure);
  int syntax=SyntaxErrors(code);
  Record($"Компилатор • {faults.Length} диагностики в Program.cs · синтактични грешки {syntax}");
- int phase=result!=null?0:syntax==0?1:2;
+ int phase=RepairBook.Stage(result,syntax);
  int count=result?.FailCount??faults.Length;
- bool accepted=conditionBaseline==null||result!=null&&PreservedChecks(conditionBaseline,result);
+ bool lost=RepairBook.Lost(bestTest,result)||result?.Failure=="Missing previously passing test coverage";
+ bool accepted=!lost&&(conditionBaseline==null||result!=null&&PreservedChecks(conditionBaseline,result));
  conditionBaseline=null;
- bool advanced=phase<bestStage||phase==bestStage&&(syntax<bestSyntax||syntax==bestSyntax&&count<bestCount);
- Diagnostics.Decision(phase,count,advanced,accepted&&(advanced||phase==bestStage&&syntax==bestSyntax&&count==bestCount));
+ bool advanced=accepted&&(phase<bestStage||phase==bestStage&&(syntax<bestSyntax||syntax==bestSyntax&&count<bestCount));
+ bool retained=advanced||accepted&&phase==bestStage&&syntax==bestSyntax&&count==bestCount;
+ if(evaluated){
+    string why=lost?"Отпадна успешен тест":phase>bestStage?"Регресия":advanced?"Напредък":
+        count>bestCount?"Повече грешки":faults.Select(f=>f.Detail).SequenceEqual(bestFaults.Select(f=>f.Detail))?"Същият проблем":"Променена диагностика";
+    Score(phase,count,!retained,why+(retained?"":" · връщам кода"),modules,RepairBook.Explain(bestFaults,faults));
+ }
+ Diagnostics.Decision(result!=null?0:syntax==0?1:2,count,advanced,retained);
  if(advanced)state.Progress();else state.Stuck();
- if(accepted&&(advanced||phase==bestStage&&syntax==bestSyntax&&count==bestCount)){
+ if(retained){
+ baseline=modules;
  if(bestSyntax!=int.MaxValue&&syntax<bestSyntax)Record($"Синтаксис • {bestSyntax} → {syntax}. Запазвам поправката и проверявам останалите грешки.");
  stalled=advanced?0:stalled+1;
  bestCode=code;bestLog=build.log;bestErrors=errors;bestStage=phase;bestCount=count;bestSyntax=syntax;bestFaults=faults;bestTest=result;
@@ -1271,7 +1307,9 @@ window.chrome.webview.postMessage("ready");
  stalled++;
  Record("Поправката не подобри проверките. Връщам предишната версия.");
  feedback="Rejected change caused: "+string.Join(" | ",faults.Take(2).Select(f=>f.Detail))+". Try a different minimal edit.";
- code=bestCode;errors=bestErrors;faults=bestFaults;result=bestTest;
+ code=bestCode;errors=bestErrors;faults=bestFaults;result=bestTest;syntax=bestSyntax;
+ work?.Draft(code,question);work?.SyncGenerated(code);
+ if(lost)feedback="Restore previously passing tests. "+feedback;
  }
  if(changeLayout){
     state.LayoutStrategy();
@@ -1304,7 +1342,7 @@ window.chrome.webview.postMessage("ready");
     Record(startup.Description);
     if(watch.Startup(startup))Pause("Повторен неуспешен старт след поправка. "+startup.Description);
  }else if(actualResult!=null)watch.Startup(null);
- var plan=new PatchPlan(code,faults,tries>0||bestStage==0||state.Level>0,state.Level);
+ var plan=new PatchPlan(code,faults,tries>0||bestStage<=2||state.Level>0,state.Level);
  bool applied=false;
  while(true){
  ct.ThrowIfCancellationRequested();
@@ -1313,7 +1351,7 @@ window.chrome.webview.postMessage("ready");
  var decision=decide?.Invoke(tries,rejected,bestErrors)??RepairDecision.Stop;
  ct.ThrowIfCancellationRequested();
  if(decision==RepairDecision.Stop)throw new OperationCanceledException(ct);
- limit+=PatchBatch;
+ previous.Continue();limit=previous.Limit;
  if(decision==RepairDecision.Rewrite){
  Record($"Разрешено пренаписване след {tries} опита.");
  File.WriteAllText(Path.Combine(temp,$"Program.before-{tries}.txt"),bestCode);
@@ -1328,6 +1366,8 @@ window.chrome.webview.postMessage("ready");
  if(!plan.Available){Record("Няма подходящ ред за частична поправка.");break;}
  ct.ThrowIfCancellationRequested();
  var reviewer=state.Model;
+ string reference=stalled>0&&faults.Length>0?await references.Find(faults[0].Detail,result,msg=>{tell(msg);Record(msg);},ct):"";
+ string history=reference+previous.Context;
  var target=(result!=null||state.Level==2||faults.Length>=3||code.Contains("Controls.Clear("))?TargetMethod(code,faults,result):null;
  int methodLine=target==null?0:target.GetLocation().GetLineSpan().StartLinePosition.Line+1;
  string issueKey=result?.Startup?.Reason.ToString()??faults.FirstOrDefault()?.Detail.Split(':')[0]??"unknown";
@@ -1348,17 +1388,17 @@ window.chrome.webview.postMessage("ready");
  Diagnostics.RepairMode(scoped?methodLine:faults.FirstOrDefault()?.Line??0,scoped,state.TeamSize);
  if(scoped){
     tell(reviewer+" · поправям само засегнатия метод · "+(target!.GetLocation().GetLineSpan().StartLinePosition.Line+1));
-    fix=await RepairBody(reviewer,code,target,question,errors+"\n"+RuntimeDetails(result)+"\n"+feedback,ct,part=>patch?.Invoke(new(n,Delta:part)));
+    fix=await RepairBody(reviewer,code,target,question,Clip(errors,420)+"\n"+Clip(history,1200)+RuntimeDetails(result)+"\n"+feedback,ct,part=>patch?.Invoke(new(n,Delta:part)));
     lastProposal=fix.Diff;
  }else{
- var json=lastProposal=await Ask(reviewer,plan.Messages((RuntimeDetails(result)??"")+"\n"+(state.Level==2?analysis+"\n":"")+BracketReport(ParseProgram(code))+"\n"+feedback+" Attempt "+n+". "+(new[]{"Check the root cause.","Check surrounding lines and scope.","Check types and signatures.","Try another minimal implementation.","Check control initialization and event wiring."})[stalled%5],question),false,ct,part=>patch?.Invoke(new(n,Delta:part)),plan.Schema(),true);
+ var json=lastProposal=await Ask(reviewer,plan.Messages(history+(RuntimeDetails(result)??"")+"\n"+(state.Level==2?analysis+"\n":"")+BracketReport(ParseProgram(code))+"\n"+feedback+" Attempt "+n+". "+(new[]{"Check the root cause.","Check surrounding lines and scope.","Check types and signatures.","Try another minimal implementation.","Check control initialization and event wiring."})[stalled%5],question),false,ct,part=>patch?.Invoke(new(n,Delta:part)),plan.Schema(),true);
  ct.ThrowIfCancellationRequested();
  state.Observe(json);observed=true;
  fix=plan.Apply(json);
  }
  ct.ThrowIfCancellationRequested();
- if(previous.Contains(fix.Code)||Microsoft.CodeAnalysis.CSharp.SyntaxFactory.AreEquivalent(ParseProgram(code),ParseProgram(fix.Code)))throw new InvalidDataException("Този вариант вече е проверен.");
- previous.Add(fix.Code);
+ if(!previous.Add(fix.Code))throw new InvalidDataException("Този вариант вече е проверен. Еквивалентна поправка.");
+ author=reviewer;
  state.Applied();pendingPatch=true;code=fix.Code;
  patch?.Invoke(new(n,Diff:fix.Diff,Source:code));
  string changed=fix.Lines.Contains(',')?"променени редове ":"променен ред ";
@@ -1371,6 +1411,7 @@ window.chrome.webview.postMessage("ready");
  stalled++;
  patch?.Invoke(new(n,Diff:plan.Preview+"\n"+reason));
  rejected++;Diagnostics.Rejection(e);
+ previous.Failed(reason+" "+Clip(lastProposal,235));
  if(watch.Invalid())Pause("Получих 10 поредни предложения без приложима поправка. Проверени поправки: "+tries+".");
  Record($"Отхвърлено предложение • {reason} Проверени поправки • {tries}/{limit}");
  feedback="Copy old text exactly, use the correct editable line number and provide an actual change.";
