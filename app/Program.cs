@@ -506,12 +506,12 @@ void LayoutUI(){
  send.Width=narrow?100:118;keys[0].Width=narrow?87:122;keys[0].Text=narrow?"＋ Файл":"＋  Прикачи";keys[1].Left=narrow?90:130;keys[1].Width=narrow?94:145;keys[1].Text=narrow?"Махни":"Махни снимката";
  }
  main.SizeChanged+=(_,_)=>Compact();Compact();
- tips.SetToolTip(input,"Ctrl+V поставя снимка или текст • Enter изпраща • Shift + Enter за нов ред");
+ tips.SetToolTip(input,"Ctrl+V поставя снимка или текст • Enter изпраща • Shift + Enter за нов ред • ↑ и ↓ за предишни съобщения");
  }
  string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"LocalPilot");
  
- record Turn(string role,string content,Snapshot? Plan=null);
- void Replay(Turn t){if(t.Plan!=null)Post(new{kind="plan",key=Guid.NewGuid().ToString("N"),plan=t.Plan,done=true});Say(t.role=="user"?"ТИ":"LocalPilot",t.content);}
+ record Turn(string role,string content,Snapshot? Plan=null,string? BuiltExe=null);
+ void Replay(Turn t){if(t.Plan!=null)Post(new{kind="plan",key=Guid.NewGuid().ToString("N"),plan=t.Plan,done=true});Say(t.role=="user"?"ТИ":"LocalPilot",t.content,exe:TurnExe(t));}
  string? photo;
  FlowLayoutPanel strip=new(){Dock=DockStyle.Bottom,Height=54,AutoScroll=true,WrapContents=false};
  CheckBox save=new(){Text="Пази чата",AutoSize=true,Checked=true};
@@ -630,7 +630,8 @@ void LayoutUI(){
  reset.Click+=(_,_)=>{Detach();RefreshThreads();};
  folder.Click+=(_,_)=>ChooseProject();
  send.Click+=async(_,_)=>await Run();
- input.KeyDown+=async(_,e)=>{PastePicture(e,Clipboard.GetDataObject);if(e.KeyCode==Keys.Enter&&!e.Shift){e.SuppressKeyPress=true;if(active==null)await Run();}};
+ input.TextChanged+=(_,_)=>{if(!recalling)EndRecall();};
+ input.KeyDown+=async(_,e)=>{if(RecallMessage(e))return;PastePicture(e,Clipboard.GetDataObject);if(e.KeyCode==Keys.Enter&&!e.Shift){e.SuppressKeyPress=true;if(active==null)await Run();}};
  FormClosing+=(_,_)=>{Remember();active?.Cancel();};ClearChat();Restore();ResumeStartup();InitThreads();InitUsage();
  }
  void ClearChat(){book=null;MemoryButtons();ForgetBuild();Revoke(false);ResetMonitor();waitingCity=false;current=null;unsavedChat=FreshChat();ClearAttachment();input.Clear();history.Clear();ResetFeed();status.Text=dir;chat.Visible=false;log.Visible=false;welcome.Visible=true;}
@@ -642,7 +643,47 @@ void LayoutUI(){
  var json=System.Text.Json.JsonSerializer.Serialize(message);
  if(feedFailed)return;if(!ready)queued.Add(json);else chat.CoreWebView2.PostWebMessageAsJson(json);
  }
- void ResetFeed(){log.Clear();queued.Clear();Post(new{kind="clear"});}
+ readonly Dictionary<string,string> buildActions=new();
+ static string? TurnExe(Turn turn){
+    if(turn.role!="assistant"||!turn.content.StartsWith("**Компилирах MyApp.exe**\n",StringComparison.Ordinal))return null;
+    var file=turn.content.Split('\n',3)[1].Trim();
+    if(!file.EndsWith(@"\MyApp.exe",StringComparison.OrdinalIgnoreCase))return null;
+    if(turn.BuiltExe!=null)return turn.BuiltExe==file?file:null;
+    return turn.Plan!=null&&Path.GetDirectoryName(file) is {} dir&&PilotProject(dir)?file:null;
+ }
+ void SaveReply(string question,string result,string? exe=null){
+    Say("LocalPilot",result,exe:exe);
+    history.Add(new("user",question));history.Add(new("assistant",result,live?.Final,exe));Persist();
+ }
+ readonly List<string> sentMessages=new();
+ int recallIndex=-1,draftCaret;
+ string draftText="";
+ bool recalling;
+ void EndRecall(){recallIndex=-1;draftText="";}
+ bool RecallMessage(KeyEventArgs e){
+    if(e.Modifiers!=Keys.None||e.KeyCode is not (Keys.Up or Keys.Down)||input.SelectionLength!=0||sentMessages.Count==0)return false;
+    bool up=e.KeyCode==Keys.Up;
+    int caret=input.SelectionStart;
+    if(recallIndex<0){
+        if(!up||input.GetLineFromCharIndex(caret)>0)return false;
+        draftText=input.Text;draftCaret=caret;recallIndex=sentMessages.Count;
+    }else if(caret!=input.TextLength){
+        int row=input.GetLineFromCharIndex(caret);
+        if(up?row>0:row<input.GetLineFromCharIndex(input.TextLength))return false;
+    }
+    e.SuppressKeyPress=true;
+    recallIndex=Math.Max(0,recallIndex+(up?-1:1));
+    bool draft=recallIndex==sentMessages.Count;
+    recalling=true;
+    try{
+        input.Text=draft?draftText:sentMessages[recallIndex];
+        input.Select(draft?draftCaret:input.TextLength,0);
+        input.ScrollToCaret();
+    }finally{recalling=false;}
+    if(draft)EndRecall();
+    return true;
+ }
+ void ResetFeed(){sentMessages.Clear();EndRecall();buildActions.Clear();log.Clear();queued.Clear();Post(new{kind="clear"});}
  async Task BuildFeed(){
  try{
  chat.CreationProperties=new(){UserDataFolder=Path.Combine(root,"ChatView")};
@@ -653,6 +694,9 @@ void LayoutUI(){
  core.NewWindowRequested+=(_,e)=>e.Handled=true;
  core.NavigationStarting+=(_,e)=>{if(e.Uri!="about:blank"&&!e.Uri.StartsWith("data:text/html"))e.Cancel=true;};
  core.WebMessageReceived+=(_,e)=>{var payload=e.TryGetWebMessageAsString();
+ if(e.Source=="about:blank"&&payload.Split(':',2) is ["runBuild" or "showBuild",var token]&&buildActions.TryGetValue(token,out var file)){
+    BeginInvoke((Action)(()=>{if(buildActions.ContainsKey(token))OpenBuild(file,payload.StartsWith("runBuild:",StringComparison.Ordinal));}));return;
+ }
  if(e.Source=="about:blank"&&resumePlanKey is string key&&payload=="resumePlan:"+key){
     BeginInvoke((Action)(async()=>await ResumeFromPlan(key)));return;
  }
@@ -673,6 +717,12 @@ void LayoutUI(){
 *{box-sizing:border-box}body{margin:0;color:#202124;font:17px/1.65 "Segoe UI",sans-serif;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#d6dbe2 transparent}
 main{max-width:950px;padding:12px 12px 34px;margin:auto}
 article{margin:0 0 36px;white-space:pre-wrap}article:last-child{margin-bottom:0}
+.build-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.build-actions button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 15px;border:0;border-radius:11px;background:#edf3ff;color:#2154bd;font:600 14px "Segoe UI",sans-serif;cursor:pointer}
+.build-actions button:last-child{background:#007c69;color:white}
+.build-actions button:hover{filter:brightness(.94)}
+.build-actions button:focus-visible{outline:3px solid #86afff;outline-offset:3px}
+.build-actions button:active{transform:translateY(1px)}
 article.build-step:has(+ article.build-step){margin-bottom:5px}
 .build-step:has(.build-progress) section{font-weight:600}
 .build-progress{display:block;color:#60718a;font-size:14px;line-height:1.55;font-variant-numeric:tabular-nums;margin-top:2px;white-space:normal}
@@ -932,6 +982,19 @@ window.chrome.webview.addEventListener("message",e=>{
  if(m.note)node("div",a,m.who,"note");
  last=node("section",a);raw=m.text;
  if(m.mine)last.textContent=raw;else format(last,raw);
+ if(m.buildToken){
+  const actions=node("div",a,null,"build-actions");
+  for(const [cmd,label,path] of [
+   ["showBuild","Покажи в папката","M3 19V5h6l3 3h9v11H3Z M3 11h18"],
+   ["runBuild","Стартирай","M7 4v16l13-8Z"]]){
+   const b=node("button",actions);b.type="button";
+   const ns="http://www.w3.org/2000/svg",icon=document.createElementNS(ns,"svg"),p=document.createElementNS(ns,"path");
+   icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("width","18");icon.setAttribute("height","18");icon.setAttribute("aria-hidden","true");
+   p.setAttribute("d",path);p.setAttribute("stroke","currentColor");p.setAttribute("stroke-linejoin","round");p.setAttribute("stroke-width","1.8");
+   p.setAttribute("fill",cmd==="runBuild"?"currentColor":"none");icon.append(p);b.append(icon,label);
+   b.onclick=()=>window.chrome.webview.postMessage(cmd+":"+m.buildToken);
+  }
+ }
  if(m.build){
   buildProgress?.remove();
   buildProgress=node("small",a,"","build-progress");
@@ -944,10 +1007,13 @@ window.chrome.webview.postMessage("ready");
 """);
  }catch(Exception e){if(!IsDisposed){feedFailed=true;chat.Visible=false;log.Visible=!welcome.Visible;status.Text=e.Message;}}
  }
- void Say(string who,string msg,string? img=null,string? time=null,bool step=false){
+ void Say(string who,string msg,string? img=null,string? time=null,bool step=false,string? exe=null){
  welcome.Visible=false;chat.Visible=!monitorPane.Visible&&!feedFailed;log.Visible=!monitorPane.Visible&&feedFailed;
  bool mine=who=="ТИ"||who=="ТЪРСЕНЕ В BING";
- Post(new{kind="line",who,text=msg,mine,img,time,step,build=step&&building,note=!mine&&time==null&&who!="LocalPilot"&&who!="LOCALPILOT"});
+ if(mine&&!string.IsNullOrWhiteSpace(msg)){EndRecall();sentMessages.Add(msg);}
+ string? buildToken=null;
+ if(exe!=null&&!mine){buildToken=Guid.NewGuid().ToString("N");buildActions.Add(buildToken,exe);}
+ Post(new{kind="line",buildToken,who,text=msg,mine,img,time,step,build=step&&building,note=!mine&&time==null&&who!="LocalPilot"&&who!="LOCALPILOT"});
  log.AppendText(who+"\n"+msg+"\n\n");
  }
 
@@ -1475,7 +1541,7 @@ window.chrome.webview.postMessage("ready");
         code=>AskUser(Notice.Access,"Да тествам ли програмата?","EXE и поправките се стартират с твоите права. Запазвам снимки на прозореца. "+VisionNotice(),"Тествай",book.Title,code),VisualSession(live.Reviewer),draft,live,ChooseRepair);
     live.Finish("Готово");BindApp(Path.GetDirectoryName(resultPath)!,book.Goal);EndMonitor("Готово");ToggleView(false);
     var result=BuildSummary(resultPath);
-    CompleteEntry(result);Say("LocalPilot",result);history.Add(new("user",question));history.Add(new("assistant",result,live.Final));Persist();BuiltProgram(resultPath);return;
+    CompleteEntry(result);SaveReply(question,result,resultPath);BuiltProgram(resultPath);return;
  }
  if(editing){
  StartEntry(question,false);
@@ -1486,11 +1552,11 @@ window.chrome.webview.postMessage("ready");
  if(IsDisposed)return;
  if(monitorPane.Visible)ToggleView(false);
  live.Finish(resultText.Contains("Отказано")||resultText.Contains("отказани")?"Отказано":"Незавършено");EndMonitor("Край");
- CompleteEntry(resultText,live.Final?.Caption is "Незавършено" or "Грешка");Say("LocalPilot",resultText);history.Add(new("user",question));history.Add(new("assistant",resultText,live.Final));Persist();
- if(resultText.StartsWith("**Компилирах MyApp.exe**")&&recentApp!=null){
- var file=Path.Combine(recentApp,"MyApp.exe");
- BuiltProgram(file);
- }return;}
+ CompleteEntry(resultText,live.Final?.Caption is "Незавършено" or "Грешка");
+ var file=resultText.StartsWith("**Компилирах MyApp.exe**")&&recentApp!=null?Path.Combine(recentApp,"MyApp.exe"):null;
+ SaveReply(question,resultText,file);
+ if(file!=null)BuiltProgram(file);
+ return;}
  if(job==Job.Image){Say("LocalPilot","Генерирам снимка • "+name);await MakeImage(question,name,ct);return;}
  if(search==null&&submittedPhoto==null&&(CartRequest(question)||IsWebRequest(question)||(!split.Panel2Collapsed&&ParseWeb(question)!=null&&!WantsExe(question)))){
  await DriveWeb(question,name,ct);return;}
@@ -1507,7 +1573,7 @@ window.chrome.webview.postMessage("ready");
  BindApp(Path.GetDirectoryName(path)!,question);EndMonitor("Готово • MyApp.exe");ToggleView(false);
  var reportFile=Path.Combine(Path.GetDirectoryName(path)!,"tests.txt");
  var reply="**Компилирах "+Path.GetFileName(path)+"**\n"+path+"\n\nОпиши следващата промяна тук. Ще редактирам този проект.\n"+(File.Exists(reportFile)?File.ReadLines(reportFile).Last(l=>l.Contains("успешни проверки")||l.StartsWith("Без функционална проверка"))+"\nОтчет • "+reportFile:"Без изпълнение на тестове. Прегледай кода преди стартиране.")+VisualReport(path)+AuditSummary(path);
- CompleteEntry(reply);Say("LocalPilot",reply);history.Add(new("user",question));history.Add(new("assistant",reply,live?.Final));Persist();
+ CompleteEntry(reply);SaveReply(question,reply,path);
  BuiltProgram(path);
  return;}
  if(search==null&&submittedPhoto==null){

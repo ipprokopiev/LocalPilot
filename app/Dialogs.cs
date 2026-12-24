@@ -178,18 +178,20 @@ partial class Pilot {
     void BuiltProgram(string path){
         using var dialog=DialogView(Notice.Built,"Програмата е готова","Прегледай кода и отчета, преди да стартираш приложението.","Покажи в папката",path);
         var choice=dialog.ShowDialog(this);
-        if(choice is not (DialogResult.OK or DialogResult.Yes))return;
+        if(choice is DialogResult.OK or DialogResult.Yes)OpenBuild(path,choice==DialogResult.Yes);
+    }
+    static System.Diagnostics.ProcessStartInfo BuildCommand(string path,bool run){
+        if(!Path.IsPathFullyQualified(path)||path.StartsWith(@"\\")||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||!File.Exists(path)||Linked(path))
+            throw new IOException("Не намирам готовата програма на посочения локален път. Провери дали файлът е преместен или изтрит.");
+        if(!run)return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe")){
+            ArgumentList={"/select,",path}
+        };
+        return new(path){WorkingDirectory=Path.GetDirectoryName(path)!,UseShellExecute=false};
+    }
+    void OpenBuild(string path,bool run){
         try{
-            if(choice==DialogResult.OK){
-                using var explorer=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe")){ArgumentList={"/select,",path}});
-                return;
-            }
-            if(!Path.IsPathFullyQualified(path)||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||!File.Exists(path)||Linked(path))
-                throw new IOException("Не намирам готовата програма на посочения локален път.");
-            using var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){
-                WorkingDirectory=Path.GetDirectoryName(path)!,UseShellExecute=false
-            })??throw new IOException("Windows не успя да стартира програмата.");
+            using var process=System.Diagnostics.Process.Start(BuildCommand(path,run));
+            if(run&&process==null)throw new IOException("Windows не успя да стартира програмата.");
         }catch(Exception e){Inform(e.Message,true);}
     }
 }
