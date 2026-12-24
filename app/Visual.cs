@@ -47,7 +47,7 @@ partial class Pilot {
     }
     string VisionNotice()=>Pick(Job.Vision) is string id?"Анализ на снимките чрез Ollama · "+id:"Без AI анализ на снимките.";
     TestSession VisualSession(string modelName)=>new(modelName,ReviewTests){
-        Visual=new VisualCheck(Pick(Job.Vision),live,(image,label)=>{
+        Generated=true,Live=TestFeed(),Visual=new VisualCheck(Pick(Job.Vision),live,(image,label)=>{
             if(!IsDisposed)Post(new{kind="visual",image,label});
         })
     };

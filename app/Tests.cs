@@ -57,17 +57,18 @@ partial class Pilot {
         static bool IsNumber(string value,decimal n)=>decimal.TryParse(value.Replace(',','.'),NumberStyles.AllowDecimalPoint|NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var actual)&&actual==n;
         [DllImport("user32.dll",EntryPoint="GetWindowLongW")] static extern int Style(nint hwnd,int index);
         [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)] static extern nint SetText(nint hwnd,uint msg,nint wp,string value,uint flags,uint ms,out nint result);
-        public static async Task<TestResult> Run(string exe,string goal,CancellationToken cancel,TestSession session,string key,int index=-1){
+        static async Task<TestResult> RunCase(string exe,string goal,CancellationToken cancel,TestSession session,string key,int index=-1,bool restarted=false){
             var kind=CheckKind.Window;
             var report=new StringBuilder();
             int passed=0,failed=0;
             string first="",step="Старт";
             void Assert(bool ok,string detail){
+                session.Live?.Invoke(new(detail,null,ok));
                 report.AppendLine((ok?"OK   ":"FAIL ")+detail);
                 if(ok)passed++;else{failed++;if(first=="")first=detail;}
             }
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            timeout.CancelAfter(TimeSpan.FromSeconds(24));var ct=timeout.Token;
+            timeout.CancelAfter(TimeSpan.FromSeconds(session.Live==null?24:60));var ct=timeout.Token;
             ct.ThrowIfCancellationRequested();
             var clock=Stopwatch.StartNew();
             Diagnostics.Launched(LaunchState.Starting,0);
@@ -75,6 +76,7 @@ partial class Pilot {
                 try{return Process.Start(new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)!})??throw new IOException("Неуспешен старт.");}
                 catch(Exception e){Diagnostics.Launched(LaunchState.LaunchError,clock.ElapsedMilliseconds);Diagnostics.Error("test.start",e);throw;}
             }
+            session.Live?.Invoke(new(restarted?"Стартирам отново":index<0?"Стартирам "+key:"Проверка "+(index+1)));
             using var child=Launch();
             var phase=LaunchState.WaitingForWindow;
             StartupFailure? startup=null;
@@ -94,8 +96,10 @@ partial class Pilot {
                 var parent=GetParent(handle);
                 if(!Own(parent)||!ScreenToClient(parent,ref middle)||ChildWindowFromPointEx(parent,middle,1)!=handle)
                     throw new IOException("Бутонът е закрит или извън видимата област.");
+                var caption=session.Live!=null?Caption(handle):"";
                 if(Send(handle,0xF5,0,0,2,1400,out _)==0)throw new IOException("Няма отговор на натискането.");
                 await Task.Delay(45,ct);Respond();
+                await ShowStep(session,window,Own,"Натискам „"+caption+"“",ct);
             }
             try{
                 for(int i=0;i<80;i++){
@@ -118,6 +122,7 @@ partial class Pilot {
                     return true;
                 },0);
                 Diagnostics.Launched(phase,clock.ElapsedMilliseconds,null,buttons.Count,screens.Count);
+                await ShowStep(session,window,Own,restarted?"След рестартиране":"Прозорецът е готов",ct);
                 if(index<0){
                     if(session.Visual!=null){
                         session.Visual.Frame=Capture(window,buttons.Concat(screens).Where(Own).ToArray(),Own);
@@ -149,15 +154,21 @@ partial class Pilot {
                         string role=buttons.Contains(h)?"button":edit&&(style&2048)==0?"input":"output";
                         widgets.Add(new(0,h,role,Clip(Caption(h),100),box.Left-main.Left,box.Top-main.Top));
                     }
+                    if(Regex.IsMatch(goal,@"(?i)меню|menu")){
+                        int ordinal=0;
+                        foreach(var caption in await MenuItems(window,child.Id,null,ct))
+                            widgets.Add(new(0,window,"menu",caption,++ordinal,int.MaxValue));
+                    }
                     widgets=widgets.OrderBy(w=>w.Y).ThenBy(w=>w.X).Select((w,i)=>w with{Id=i+1}).ToList();
                     if(index<0){
                         Respond();
                         if(!child.HasExited)child.Kill(true);
                         await child.WaitForExitAsync(cancel);
+                        session.Live?.Invoke(new("Подготвям проверки според задачата…"));
                         var proposed=await session.ForWindow(key,goal,widgets,cancel);
                         int failures=0;
                         for(int i=0;i<proposed.cases.Length;i++){
-                            var one=await Run(exe,goal,cancel,session,key,i);
+                            var one=await FreshCase(exe,goal,cancel,session,key,i);
                             report.AppendLine(one.Log);
                             if(!one.Passed){failures++;if(first=="")first=one.Failure;}
                         }
@@ -165,11 +176,37 @@ partial class Pilot {
                     }
                     var test=(await session.ForWindow(key,goal,widgets,ct)).cases[index];
                     var actions=new List<string>();
-                    foreach(var s in test.steps){
+                    if(restarted)actions.Add("След рестартиране");
+                    foreach(var s in restarted?Array.Empty<ActionStep>():test.steps){
                         Respond();
-                        if(s.action=="wait"){await Task.Delay(int.Parse(s.value),ct);continue;}
+                        step="Проверка "+(index+1)+" · "+s.action;
+                        if(s.action=="wait"){
+                            session.Live?.Invoke(new("Изчаквам "+s.value+" ms"));
+                            await Task.Delay(int.Parse(s.value),ct);
+                            Respond();await ShowStep(session,window,Own,"Проверявам след изчакване",ct);continue;
+                        }
+                        if(s.action=="restart"&&session.Generated){
+                            await ShowStep(session,window,Own,"Затварям за проверка на запазените данни",ct);
+                            if(!Own(window)||Send(window,16,0,0,2,2000,out _)==0)throw new IOException("Неуспешно затваряне.");
+                            await child.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(4),ct);
+                            if(child.ExitCode!=0)throw new IOException("Грешка при затваряне.");
+                            return await RunCase(exe,goal,cancel,session,key,index,true);
+                        }
+                        if(s.action=="file"&&session.Generated){
+                            await ShowStep(session,window,Own,"Проверявам "+s.value,ct);
+                            var text=await SavedText(exe,s.value,ct);
+                            Assert(Matches(text,test.match,test.expected),"Файл "+s.value+" → "+text.Length+" знака · очаквам "+Quote(test.expected));
+                            break;
+                        }
                         var w=widgets.Single(x=>x.Id==s.id);
                         if(!Own(w.Handle)||!IsWindowVisible(w.Handle)||!IsWindowEnabled(w.Handle))throw new NoCoverage("Контролата вече не е достъпна.");
+                        if(s.action=="menu"){
+                            var names=await MenuItems(window,child.Id,w.Label,ct);
+                            var contents=string.Join(", ",names);
+                            await ShowStep(session,window,Own,"Отварям меню „"+w.Label+"“",ct);
+                            Assert(names.Any(n=>Matches(n,test.match,test.expected)),"Меню "+w.Label+" → "+Clip(contents)+" · очаквам "+Quote(test.expected));
+                            break;
+                        }
                         if(s.action=="click"){
                             if(Caption(w.Handle)!=w.Label)throw new NoCoverage("Текстът на бутона се промени. Нужен е нов план.");
                             actions.Add("Натисни "+Quote(w.Label));await Click(w.Handle);
@@ -178,8 +215,10 @@ partial class Pilot {
                             actions.Add("Въведи "+Quote(s.value));
                             if(SetText(w.Handle,12,0,s.value,2,900,out var success)==0||success==0)throw new NoCoverage("Полето не прие тестовия вход.");
                             await Task.Delay(60,ct);
+                            await ShowStep(session,window,Own,"Въвеждам "+Quote(s.value),ct);
                         }
                     }
+                    if(test.target!=0){
                     var target=widgets.Single(w=>w.Id==test.target);
                     string actual="";
                     for(int i=0;i<12;i++){
@@ -188,7 +227,9 @@ partial class Pilot {
                         actual=Caption(target.Handle);
                         if(Matches(actual,test.match,test.expected))break;
                     }
+                    await ShowStep(session,window,Own,"Проверявам резултата",ct);
                     Assert(Matches(actual,test.match,test.expected),string.Join(", ",actions)+" → "+Quote(actual)+" · очаквам "+Explain(test.match)+" "+Quote(test.expected));
+                }
                 }else if(kind==CheckKind.Counter){
                     step="Брояч";
                     var b=buttons.Single();
@@ -230,6 +271,7 @@ partial class Pilot {
                     await Case("C7+2=",9);
                 }
             }catch(NoCoverage){throw;}
+            catch(TimeoutException){Assert(false,step+" • приложението не отговори.");}
             catch(OperationCanceledException)when(!cancel.IsCancellationRequested){Assert(false,step+" • изтече времето за теста.");}
             catch(Exception e)when(!cancel.IsCancellationRequested){
                 if(phase!=LaunchState.Ready){

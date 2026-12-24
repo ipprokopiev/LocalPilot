@@ -249,7 +249,7 @@ partial class Pilot {
             return JoinModules(savedModules.Select(f=>edits.FirstOrDefault(c=>c.File==f)?.Fix.Code??f.Text));
         }
         var reviewer=live?.Reviewer??modelName;
-        var session=new TestSession(reviewer,ReviewTests);
+        var session=new TestSession(reviewer,ReviewTests){Live=TestFeed()};
         var script=IsDotNet(files)?null:Entry(files,task);
         if(testOnly&&!IsDotNet(files)){
             var binaries=Directory.GetFiles(path,"*.exe").Where(p=>!Linked(p)&&Path.GetExtension(p).Equals(".exe",StringComparison.OrdinalIgnoreCase)).ToArray();

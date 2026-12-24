@@ -186,6 +186,7 @@ partial class Pilot:Form{
  Microsoft.Web.WebView2.WinForms.WebView2? view;
  static bool ValidUrl(string url)=>Uri.TryCreate(url,UriKind.Absolute,out var uri)&&uri.Scheme is "http" or "https"&&uri.UserInfo=="";
  async void OpenBrowser(string url=""){
+ CloseTests();
  Side(true);
  if(browserForm!=null&&!browserForm.IsDisposed){browserForm.Focus();if(view?.CoreWebView2!=null&&url!="")view.Source=new Uri(url);return;}
  var d=browserForm=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,Font=F(16),Padding=new(10)};
@@ -1450,6 +1451,7 @@ window.chrome.webview.postMessage("ready");
  var job=desktop?Job.Vision:editing||resuming?Job.Code:Classify(search??input.Text.Trim(),search!=null);
  if(Pick(job) is not string name){Inform(Unavailable(job));return;}
  assignedName=name;SyncPicker();
+ CloseTests();hiddenTests=false;
  using var taskUsage=new UsageScope(this);
  using var recovery=new RecoveryScope(InAuto?profiles.ToArray():[],job,msg=>{
     if(!IsDisposed)BeginInvoke((Action)(()=>{if(!IsDisposed){status.Text=msg;Journal(msg);}}));
