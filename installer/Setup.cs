@@ -127,6 +127,19 @@ class Setup : Form {
  if(!test.WaitForExit(45000)){test.Kill();test.WaitForExit();throw new TimeoutException("Проверката на новата версия отне твърде дълго.");}
  if(test.ExitCode!=0)throw new InvalidDataException("Новата версия не премина проверката за стартиране. Провери WebView2. Файловете на текущата инсталация са запазени.");
  }}
+ static bool runningFrom(string directory){
+    bool busy=false;
+    foreach(var process in Process.GetProcessesByName("LocalPilot")){
+        using(process){
+            try{
+                string path=process.MainModule.FileName;
+                if(string.IsNullOrEmpty(path)||string.Equals(Path.GetDirectoryName(path),Path.GetFullPath(directory),StringComparison.OrdinalIgnoreCase))busy=true;
+            }catch(InvalidOperationException){if(!process.HasExited)busy=true;}
+            catch(System.ComponentModel.Win32Exception){busy=true;}
+        }
+    }
+    return busy;
+ }
  static void deploy(){
  Directory.CreateDirectory(root);
  string stage=root+@"\"+Guid.NewGuid().ToString("N");
@@ -136,7 +149,7 @@ class Setup : Form {
  string backup=stage+".old";
  if(Directory.Exists(target)){
  if(!File.Exists(target+@"\.lp-installed"))throw new Exception("Папката вече съдържа други файлове. Провери "+target);
- if(Process.GetProcessesByName("LocalPilot").Length>0)throw new Exception("Затвори LocalPilot и опитай отново.");
+ if(runningFrom(target))throw new Exception("Затвори LocalPilot и опитай отново.");
  Directory.Move(target,backup);}
  try{File.WriteAllText(stage+@"\.lp-installed","__VERSION__");Directory.Move(stage,target);}
  catch{if(Directory.Exists(backup))Directory.Move(backup,target);throw;}

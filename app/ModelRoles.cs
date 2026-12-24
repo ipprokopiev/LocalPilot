@@ -9,7 +9,7 @@ partial class Pilot {
     static string TitleOf(Job j)=>Names[(int)j];
     static readonly Job[] jobs=Enum.GetValues<Job>();
     const string sdPrefix="SD • ";
-    record Profile(string Id,string Digest,string Size,HashSet<string> Caps,bool SD=false){
+    record Profile(string Id,string Digest,string Size,HashSet<string> Caps,bool SD=false,long Bytes=0){
         public bool Text=>Caps.Contains("completion");
         public bool Code=>Text&&(Caps.Contains("insert")||Regex.IsMatch(Id,@"(?i)coder|codellama|codegemma|starcoder|devstral|codestral|codeqwen"));
         public double Weight=>double.TryParse(Size.TrimEnd('B','b'),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out double n)?n:0;
@@ -90,8 +90,9 @@ partial class Pilot {
         var digest=profiles.Find(p=>p.Id==writer)?.Digest;
         var candidates=profiles.Where(p=>p.Fits(Job.Reviewer)&&p.Id!=writer&&
             (string.IsNullOrEmpty(digest)||p.Digest!=digest));
-        if(setting!="auto")return candidates.FirstOrDefault(p=>p.Id==setting)?.Id??writer;
-        return candidates.OrderByDescending(p=>p.Score(Job.Reviewer)).ThenByDescending(p=>p.Weight).ThenBy(p=>p.Id).FirstOrDefault()?.Id??writer;
+        var preferred=setting!="auto"?candidates.FirstOrDefault(p=>p.Id==setting):
+            candidates.OrderByDescending(p=>p.Score(Job.Reviewer)).ThenByDescending(p=>p.Weight).ThenBy(p=>p.Id).FirstOrDefault();
+        return preferred==null?writer:capacity.Choose(preferred,profiles,Job.Reviewer).Id;
     }
     string? Pick(Job role){
         if(role==Job.Image&&!sdEnabled)return null;
@@ -105,6 +106,7 @@ partial class Pilot {
     async Task<Profile> InspectModel(JsonNode tag,CancellationToken ct){
         var id=tag["name"]!.ToString();var hash=tag["digest"]?.ToString()??"";
         var size=tag["details"]?["parameter_size"]?.ToString()??"";
+        long.TryParse(tag["size"]?.ToString(),out var bytes);
         var known=profiles.Find(p=>p.Id==id&&p.Digest==hash&&p.Caps.Count>0);
         if(known!=null)return known;
         try{
@@ -113,8 +115,8 @@ partial class Pilot {
             var data=await res.Content.ReadFromJsonAsync<JsonObject>(ct);
             var caps=data?["capabilities"]?.AsArray().Select(c=>c!.ToString()).ToHashSet()??new();
             if(data?["remote_model"]!=null||data?["remote_host"]!=null)caps=["cloud"];
-            return new(id,hash,size,caps);
-        }catch{return new(id,hash,size,new());}
+            return new(id,hash,size,caps,Bytes:bytes);
+        }catch{return new(id,hash,size,new(),Bytes:bytes);}
     }
     async Task<List<Profile>> ImageProfiles(){
         using var limit=new CancellationTokenSource(1700);

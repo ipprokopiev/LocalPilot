@@ -23,7 +23,7 @@ partial class Pilot {
         }
     }
 
-    sealed class RecoveryScope(Profile[] choices,Job job,Action<string> notify):IDisposable {
+    sealed class RecoveryScope(Profile[] choices,Job job,Action<string> notify,Func<Capacity>? resources=null):IDisposable {
         static readonly AsyncLocal<RecoveryScope?> slot=new();
         readonly RecoveryScope? before=slot.Value;
         readonly HashSet<string> failed=new(StringComparer.OrdinalIgnoreCase);
@@ -32,6 +32,17 @@ partial class Pilot {
         public RecoveryScope Activate(){slot.Value=this;return this;}
         public void Dispose()=>slot.Value=before;
         public void Tell(string text)=>notify(text);
+        public void Configure(JsonObject body){
+            if(choices.Length>0&&resources!=null)resources().Configure(body,Environment.ProcessorCount);
+        }
+        public string Fit(string id,bool images){
+            if(resources==null||choices.FirstOrDefault(x=>x.Id==id) is not {} p)return id;
+            var load=resources();
+            var selected=load.Choose(p,choices.Where(x=>!failed.Contains(x.Id)&&(available==null||available.Contains(x.Id))),images?Job.Vision:job);
+            Diagnostics.ResourceChoice(load.Load,selected!=p,load.Threads(Environment.ProcessorCount));
+            if(selected!=p)Tell($"AUTO · ограничена памет · {id} → {selected.Id}");
+            return selected.Id;
+        }
         public string? Next(string id,bool images,HashSet<string>? installed=null){
             if(installed!=null)available=installed;
             var original=choices.FirstOrDefault(p=>p.Id==id);
@@ -76,6 +87,7 @@ partial class Pilot {
         string current=scope?.Next(name,images)??name;
         while(true){
             ct.ThrowIfCancellationRequested();
+            if(scope!=null)current=scope.Fit(current,images);
             try{return await AskOnce(current,messages,tools,ct,stream,schema?.DeepClone(),repair);}
             catch(ServerFailure failure){
                 scope?.Failed(current);

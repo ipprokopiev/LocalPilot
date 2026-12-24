@@ -63,6 +63,8 @@ partial class Pilot {
         try{
             using var timeout=new CancellationTokenSource(650);
             var ps=await api.GetFromJsonAsync<JsonObject>("api/ps",timeout.Token).ConfigureAwait(false);
+            scope.Owner.resident=Capacity.Decode(ps);
+            scope.Owner.capacity=scope.Owner.capacity with{Running=scope.Owner.resident};
             var loaded=ps?["models"]?.AsArray().FirstOrDefault(m=>m?["name"]?.ToString()==modelName||m?["model"]?.ToString()==name);
             capacity=(int)Number(loaded?["context_length"]);
         }catch(Exception){/* Optional metadata. Keep actual counts even when the model unloads. */}
