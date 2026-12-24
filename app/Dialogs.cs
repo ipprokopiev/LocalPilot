@@ -1,7 +1,7 @@
 using System.Drawing.Drawing2D;
 
 partial class Pilot {
-    enum Notice { Cart, Built, Link, Search, Info, Error, Write, Replace, Access }
+    enum Notice { Cart, Built, Link, Search, Info, Error, Write, Replace, Access, Update }
     sealed class Sheet : Form {
         public Sheet() {
             AutoScaleMode=AutoScaleMode.None;
@@ -141,7 +141,7 @@ partial class Pilot {
         var yes=Btn(action);yes.DialogResult=DialogResult.OK;yes.BackColor=kind==Notice.Replace?Color.Firebrick:blue;yes.ForeColor=Color.White;
         int width=Math.Max(126,TextRenderer.MeasureText(action,yes.Font).Width+46);
         yes.SetBounds(w-28-width,y,width,45);
-        var no=Btn(success?"Затвори":"Откажи");no.DialogResult=DialogResult.Cancel;no.SetBounds(yes.Left-135,y,123,45);
+        var no=Btn(success?"Затвори":kind==Notice.Update?"По-късно":"Откажи");no.DialogResult=DialogResult.Cancel;no.SetBounds(yes.Left-135,y,123,45);
         no.Visible=!one;
         if(success){
             var launch=Btn("▶  Стартирай");

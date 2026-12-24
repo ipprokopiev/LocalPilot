@@ -12,7 +12,7 @@ partial class Pilot
     readonly ToolStripMenuItem updateButton = new("Обновяване");
     readonly ToolStripMenuItem autoUpdates = new("Автоматични проверки") { CheckOnClick=true };
     static string ManualOnly => Path.Combine(UpdateCache,"manual-only");
-    bool checkingRelease;
+    Task<string>? releaseCheck;
     (string path, string hash, Version version)? pendingRelease;
 
     static (Version version,string hash) ReadRelease(string manifest)
@@ -67,29 +67,66 @@ partial class Pilot
         };
     }
 
+    static bool IsUpdateCommand(string text){
+        var command=System.Text.RegularExpressions.Regex.Replace(text.Trim().TrimEnd('.','!').ToLowerInvariant(),@"\s+"," ");
+        return System.Text.RegularExpressions.Regex.IsMatch(command,
+            @"^(?:(?:/pc\b|pc/|/рс\b|рс/)\s*)?(?:/update|(?:моля,? )?(?:обнови|актуализирай|ъпдейтни|update) local ?pilot(?: (?:до (?:най-)?(?:последна(?:та)?|нова(?:та)?) версия|to (?:the )?latest(?: version)?))?|/update local ?pilot)$");
+    }
+
+    async Task UpdateFromChat(){
+        if(photo!=null){Inform("Премахни снимката преди обновяване.");return;}
+        var command=input.Text.Trim();
+        input.Clear();
+        if(monitorPane.Visible)ToggleView(false);
+        Say("ТИ",command);
+        var chatKey=ChatKey;
+        if(pendingRelease==null)Say("LocalPilot","Проверявам за обновяване в GitHub…");
+        var result=await FetchRelease();
+        if(IsDisposed||ChatKey!=chatKey)return;
+        Say("LocalPilot",result);
+        history.Add(new("user",command));
+        history.Add(new("assistant",result));
+        try{Persist();}catch(Exception e){Diagnostics.Error("updates.chat",e);status.Text="Не успях да запазя разговора.";}
+        if(pendingRelease is {} next && active==null && input.TextLength==0 && photo==null &&
+            AskUser(Notice.Update,"Да инсталирам ли LocalPilot "+next.version+" сега?",
+                "Приложението ще се затвори. Ако отложиш, обновяването ще се инсталира при следващото затваряне.",
+                "Инсталирай сега") && active==null)Close();
+    }
+
+    Task<string> FetchRelease(){
+        if(pendingRelease is {} next)return Task.FromResult("Версия "+next.version+" е изтеглена и проверена. Ще се инсталира при затваряне.");
+        if(releaseCheck is {IsCompleted:false})return releaseCheck;
+        return releaseCheck=DownloadRelease();
+    }
+
     async Task CheckRelease(bool manual)
     {
-        if(checkingRelease || (!manual && !autoUpdates.Checked))return;
+        if(!manual && !autoUpdates.Checked)return;
         if(pendingRelease!=null){
             if(manual && active==null){ if(MessageBox.Show(this,"Да затворя LocalPilot и да инсталирам новата версия?","Обновяване",MessageBoxButtons.YesNo)==DialogResult.Yes && active==null) Close(); }
             else if(manual)MessageBox.Show(this,"Версията ще се инсталира след затваряне на LocalPilot.");
             return;
         }
-        checkingRelease=true;
+        var result=await FetchRelease();
+        if(manual&&!IsDisposed)MessageBox.Show(this,result,"Обновяване");
+    }
+
+    async Task<string> DownloadRelease(){
         updateButton.Enabled=false;
+        updateButton.ToolTipText="";
         autoUpdates.Enabled=false;
         string title=Text;
         string? temp=null;
         try {
             updateButton.Text="Проверявам…";
-            using var request=new HttpRequestMessage(HttpMethod.Get,ReleaseBase+"latest/download/LocalPilot.update");
+            using var request=new HttpRequestMessage(HttpMethod.Get,ReleaseBase+"latest/download/LocalPilot.update?check="+DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             using var info=await ReleaseClient.SendAsync(request,HttpCompletionOption.ResponseHeadersRead);
             info.EnsureSuccessStatusCode();
             await info.Content.LoadIntoBufferAsync(4096);
             var (version,hash)=ReadRelease(await info.Content.ReadAsStringAsync());
             if(version<=InstalledVersion){
-                if(manual)MessageBox.Show(this,"Използваш последната версия "+InstalledVersion.ToString(3)+".","LocalPilot");
-                return;
+                return version.ToString(3)==InstalledVersion.ToString(3)?"Използваш последната версия "+InstalledVersion.ToString(3)+".":
+                    "Инсталирана версия "+InstalledVersion.ToString(3)+". В GitHub няма по-нова версия.";
             }
             Directory.CreateDirectory(UpdateCache);
             string file=Path.Combine(UpdateCache,"LocalPilot-"+version+".exe");
@@ -122,14 +159,13 @@ partial class Pilot
             }
             pendingRelease=(file,hash,version);
             Text=title+" · "+version+" ще се инсталира при затваряне";
-            if(manual)MessageBox.Show(this,"Изтеглих "+version+". Затвори LocalPilot, за да се инсталира.");
+            return "Изтеглих и проверих LocalPilot "+version+". Ще се инсталира при затваряне.";
         }catch(Exception e){
             Diagnostics.Error("updates.error",e);
             updateButton.ToolTipText=e.Message;
-            if(manual&&!IsDisposed)MessageBox.Show(this,e.Message,"Неуспешна проверка");
+            return "Не успях да завърша обновяването. "+e.Message;
         }finally{
             try{if(temp!=null)File.Delete(temp);}catch(IOException){}
-            checkingRelease=false;
             if(!IsDisposed){
                 if(pendingRelease==null)Text=title;
                 autoUpdates.Enabled=true;

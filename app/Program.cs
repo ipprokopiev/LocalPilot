@@ -1525,6 +1525,7 @@ window.chrome.webview.postMessage("ready");
  async Task Run(string? search=null,string? sources=null){
  if(active!=null){Diagnostics.StopRequested();active.Cancel();return;}
  if(search==null&&input.Text.Trim()=="")return;
+ if(search==null&&!resuming&&IsUpdateCommand(input.Text)){await UpdateFromChat();return;}
  if(search==null&&!resuming&&ShowRecap())return;
  if(search==null&&!resuming&&photo==null&&recentApp!=null&&ButtonQuestion(input.Text.Trim())){AnswerButton(input.Text.Trim());return;}
  if(search==null&&!resuming&&WantsResume(input.Text)&&book?.Last?.Pending==true){await ResumeEntry();return;}
