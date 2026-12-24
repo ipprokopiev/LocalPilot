@@ -21,14 +21,15 @@ partial class Pilot {
             if(ui.attempts.SelectedIndex==ui.versions.Count-1)ui.ShowAttempt();
         }
         public void Handoff(string next,string prefix){
+            agents[AgentRole.Writer]=next;
             ui.SetStage("Продължава "+next,true);
             ui.attempts.Items[ui.versions.Count-1]="Program.cs · "+next;
             ui.StreamPart(prefix);
             Mark("code","active","Продължава · "+next);
         }
-        public string[] TeamModels {get;}=ui.RepairTeam(model);
-        public string Reviewer=>TeamModels[0];
-        public string Team=>string.Join(", ",TeamModels.Prepend(model).Distinct());
+        public string[] TeamModels {get;private set;}=ui.RepairTeam(model);
+        public string Reviewer=>Agent(AgentRole.Quality);
+        public string Team=>string.Join(", ",TeamModels.Concat(Writers).Concat(agents.Values).Prepend(model).Distinct());
         public void Show(string text){
             if(Final!=null||ui.IsDisposed)return;
             detail=text;
@@ -41,6 +42,8 @@ partial class Pilot {
             int i=rows.FindIndex(r=>r.Id==id);
             if(i<0){if(label==null)return;int pos=rows.FindIndex(r=>r.Id=="save");rows.Insert(pos<0?rows.Count:pos,new(id,label,state));}
             else rows[i]=new(id,label??rows[i].Label,state);
+            int row=rows.FindIndex(r=>r.Id==id);
+            if(row>=0)rows[row]=rows[row] with{Label=AgentLabel(id,rows[row].Label)};
             Show(detail);
         }
         public void Finish(string caption){
@@ -54,7 +57,7 @@ partial class Pilot {
         }
         async Task<JsonArray?> Query(string prompt,string input,string schema,CancellationToken ct,string? reviewer=null,int exact=0){
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(reviewer==null?35:120));
+            timeout.CancelAfter(TimeSpan.FromSeconds(reviewer==null?75:120));
             try{
                 var format=JsonNode.Parse(schema)!;
                 if(exact>0){
@@ -67,12 +70,13 @@ partial class Pilot {
                     items["minItems"]=goals.Length;items["maxItems"]=goals.Length;
                     prompt+=" Return exactly "+goals.Length+" boolean values in items.";
                 }
-                var json=await Ask(reviewer??model,[new{role="system",content=prompt},new{role="user",content=input}],false,timeout.Token,_=>{},format,true);
+                var json=await Ask(reviewer??(exact>0?Architect:Agent(AgentRole.Manager)),[new{role="system",content=prompt},new{role="user",content=input}],false,timeout.Token,_=>{},format,true);
                 return JsonNode.Parse(json)?["items"]?.AsArray();
             }catch(Exception)when(!ct.IsCancellationRequested){return null;}
         }
         public async Task Begin(bool edit,bool rebuild,bool test,CancellationToken ct){
-            rows.Add(new("plan","План според задачата","active"));
+            AssignTeam();
+            rows.Add(new("plan",RoleLabel(AgentRole.Manager)+" · планиране","active"));
             if(edit)rows.Add(new("read","Преглед на проекта"));
             if(!edit)rows.Add(new("sdk","Проверка на .NET 10"));
             if(!test)rows.Add(new("code",edit?"Редакция на кода":"Създаване на Program.cs"));
@@ -101,7 +105,7 @@ partial class Pilot {
                 int at=rows.FindIndex(r=>r.Id==(test?"test":"code"));
                 rows.InsertRange(at+1,goals.Select((g,i)=>new PlanRow("g"+i,g)));
             }
-            if(!test&&(!edit||rebuild))await PlanComponents(ct);
+            if(!test)await PrepareTeam(edit,rebuild,ct);
             Mark("plan","ok",result==null||goals.Length==0?"План по вида на задачата":"План според задачата");
             Start(edit?"read":"sdk");
         }

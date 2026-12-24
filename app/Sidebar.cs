@@ -51,6 +51,7 @@ partial class Pilot {
         }
         popup.Items.Add(new ToolStripSeparator());
         popup.Items.Add("Диагностика и логове…     F12",null,(_,_)=>ShowReport());
+        popup.Items.Add("Екип от AI агенти…",null,(_,_)=>ShowAgents());
         popup.Items.Add("Памет за поправки…",null,(_,_)=>ShowLearning());
         popup.Items.Add(updateButton);
         popup.Items.Add(autoUpdates);

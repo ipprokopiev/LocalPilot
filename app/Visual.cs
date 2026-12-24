@@ -45,9 +45,9 @@ partial class Pilot {
         var fix=new PatchPlan(f.Text,f.Relative,[n]).Apply(System.Text.Json.JsonSerializer.Serialize(new PatchReply([new Edit(n,line,replacement)])));
         return new(f,fix);
     }
-    string VisionNotice()=>Pick(Job.Vision) is string id?"Анализ на снимките чрез Ollama · "+id:"Без AI анализ на снимките.";
-    TestSession VisualSession(string modelName)=>new(modelName,ReviewTests){
-        Generated=true,Live=TestFeed(),Visual=new VisualCheck(Pick(Job.Vision),live,(image,label)=>{
+    string VisionNotice()=>(live?.DesignerVision??Pick(Job.Vision)) is string id?"Анализ на снимките чрез Ollama · "+id:"Без AI анализ на снимките.";
+    TestSession VisualSession(string modelName)=>new(live?.Tester??modelName,ReviewTests){
+        Generated=true,Live=TestFeed(),Visual=new VisualCheck(live?.DesignerVision??Pick(Job.Vision),live,(image,label)=>{
             if(!IsDisposed)Post(new{kind="visual",image,label});
         })
     };

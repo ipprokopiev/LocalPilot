@@ -629,7 +629,7 @@ void LayoutUI(){
  }
  public Pilot(){
  Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);LayoutUI();
- InitResources();InitAssignments();Shown+=async(_,_)=>{await Task.WhenAll(BuildFeed(),LoadModels());if(!IsDisposed)detect.Start();}; reload.Click+=async(_,_)=>await LoadModels();
+ LoadAgents();InitResources();InitAssignments();Shown+=async(_,_)=>{await Task.WhenAll(BuildFeed(),LoadModels());if(!IsDisposed)detect.Start();}; reload.Click+=async(_,_)=>await LoadModels();
  reset.Click+=(_,_)=>{Detach();RefreshThreads();};
  folder.Click+=(_,_)=>ChooseProject();
  send.Click+=async(_,_)=>await Run();
@@ -1328,7 +1328,7 @@ window.chrome.webview.postMessage("ready");
         if(extra==null||SyntaxErrors(extra.Code)>0||!previous.Add(extra.Code)){
             rejected++;Diagnostics.Repair(tries,rejected,state.Level);Record("Неприложено предложение за изискване "+(missing+1));continue;
         }
-        author=work.Reviewer;verifyingGap=true;pendingPatch=true;code=extra.Code;work.SyncGenerated(code);
+        author=work.TeamModels[round%work.TeamModels.Length];verifyingGap=true;pendingPatch=true;code=extra.Code;work.SyncGenerated(code);
         patch?.Invoke(new(tries+1,Diff:extra.Diff,Source:code));Record(extra.Diff);
         compileMessage="Компилирам и проверявам допълнението…";break;
     }
@@ -1453,6 +1453,7 @@ window.chrome.webview.postMessage("ready");
  ct.ThrowIfCancellationRequested();
  var reviewer=state.Model;
  string reference=stalled>0&&faults.Length>0?await references.Find(faults[0].Detail,result,msg=>{tell(msg);Record(msg);},ct):"";
+ if(work!=null&&reference!="")reference=await work.Research(reference,ct);
  string history=learning.Hint+reference+previous.Context;
  var target=(result!=null||state.Level==2||faults.Length>=3||code.Contains("Controls.Clear("))?TargetMethod(code,faults,result):null;
  int methodLine=target==null?0:target.GetLocation().GetLineSpan().StartLinePosition.Line+1;
@@ -1539,6 +1540,7 @@ window.chrome.webview.postMessage("ready");
  }
  var job=desktop?Job.Vision:editing||resuming?Job.Code:Classify(search??input.Text.Trim(),search!=null);
  if(Pick(job) is not string name){Inform(Unavailable(job));return;}
+ if(job==Job.Code&&InAuto)name=ResolveAgent(AgentRole.Writer,name);
  name=SelectForLoad(name,job);
  assignedName=name;SyncPicker();
  CloseTests();hiddenTests=false;
