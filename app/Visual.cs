@@ -91,13 +91,17 @@ partial class Pilot {
                 if(type=="Button"&&(Style(h,-16)&15)==7)continue;
                 string name=type+"#"+(boxes.Count+1);
                 bool scroll=(Style(p,-16)&0x300000)!=0;
-                if(!scroll&&problem==""&&(r.Left < -3||r.Top < -3||r.Right>bounds.Right+3||r.Bottom>bounds.Bottom+3))
-                    problem=$"Layout: {name} {r} outside {(p==window&&pt.X>=0&&pt.Y>=0&&r.Right<1800&&r.Bottom<1050?"main":"parent")} {bounds.Right}x{bounds.Bottom}. Fit within client area without changing behavior.";
+                if(!scroll&&(r.Left < -3||r.Top < -3||r.Right>bounds.Right+3||r.Bottom>bounds.Bottom+3)){
+                    Diagnostics.Geometry(name,r,"parent",new Rectangle(0,0,bounds.Right,bounds.Bottom));
+                    if(problem=="")problem=$"Layout: {name} {r} outside {(p==window&&pt.X>=0&&pt.Y>=0&&r.Right<1800&&r.Bottom<1050?"main":"parent")} {bounds.Right}x{bounds.Bottom}. Fit within client area without changing behavior.";
+                }
                 foreach(var other in boxes){
-                    if(other.parent!=p||problem!=""||type=="Label"&&other.name.StartsWith("Label"))continue;
+                    if(other.parent!=p||type=="Label"&&other.name.StartsWith("Label"))continue;
                     var common=Rectangle.Intersect(r,other.rect);
-                    if(common.Width>4&&common.Height>4&&common.Width*common.Height>0.22*Math.Min(r.Width*r.Height,other.rect.Width*other.rect.Height))
-                        problem=$"Layout: overlap {name} {r} and {other.name} {other.rect}. Separate controls and fit client area.";
+                    if(common.Width>4&&common.Height>4&&common.Width*common.Height>0.22*Math.Min(r.Width*r.Height,other.rect.Width*other.rect.Height)){
+                        Diagnostics.Geometry(name,r,other.name,other.rect);
+                        if(problem=="")problem=$"Layout: overlap {name} {r} and {other.name} {other.rect}. Separate controls and fit client area.";
+                    }
                 }
                 boxes.Add((p,r,name));
             }

@@ -951,7 +951,7 @@ window.chrome.webview.postMessage("ready");
  }
 
  Task LoadModels()=>RefreshProfiles(true);
- static async Task<string> Ask(string name,List<object> messages,bool tools,CancellationToken ct,Action<string>? stream=null,JsonNode? schema=null,bool repair=false){
+ static async Task<string> AskOnce(string name,List<object> messages,bool tools,CancellationToken ct,Action<string>? stream=null,JsonNode? schema=null,bool repair=false){
  using var modelCall=Diagnostics.Request(name,stream!=null,schema!=null||tools);
  try{
  var body=new JsonObject{["model"]=name,["messages"]=System.Text.Json.JsonSerializer.SerializeToNode(messages),["stream"]=stream!=null,["think"]=false};
@@ -961,7 +961,7 @@ window.chrome.webview.postMessage("ready");
  if(stream!=null){
  using var req=new HttpRequestMessage(HttpMethod.Post,"api/chat"){Content=JsonContent.Create(body)};
  using var response=await api.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
- response.EnsureSuccessStatusCode();
+ await CheckOllama(response,ct);
  using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct));
  var buf=new System.Text.StringBuilder();
  while(await reader.ReadLineAsync(ct) is string line){
@@ -974,6 +974,7 @@ window.chrome.webview.postMessage("ready");
  modelCall?.Complete();return buf.ToString();}}
  throw new Exception("Прекъсната връзка");}
  using var res=await api.PostAsJsonAsync("api/chat",body,ct);
+ await CheckOllama(res,ct);
  var j=JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))!;
  await CountUsage(name,j);
  var content=j["message"]?["content"]?.ToString()??throw new Exception(j.ToString());
@@ -1105,6 +1106,8 @@ window.chrome.webview.postMessage("ready");
  TestResult? bestTest=null;
  TestResult? conditionBaseline=null;
  var watch=new RetryWatch();
+ var layoutWatch=new LayoutWatch();
+ var layoutBackup=new VisualBackup(project);
  void Pause(string reason){
     if(work==null)throw new InvalidOperationException(reason+" "+temp);
     if(!work.Retry(reason))throw new OperationCanceledException(ct);
@@ -1172,6 +1175,13 @@ window.chrome.webview.postMessage("ready");
  catch(NoCoverage e){
  work?.Mark("test","unknown","Без функционална проверка");Record(e.Message);File.AppendAllText(Path.Combine(temp,"tests.txt"),"Без функционална проверка • "+e.Message+"\n");
  if(bestStage==0&&bestFaults.All(f=>!f.Detail.Contains("Layout:")))throw new InvalidOperationException("Не успях да потвърдя поправката. "+e.Message+"\nОтчет • "+Path.Combine(temp,"tests.txt"));
+ }
+ if(result?.Failure.StartsWith("Layout:")==true){
+    var saved=layoutBackup.Save(exe,code,result.Failure);
+    if(saved!=null){
+        var notice="Резервно копие • стартира, но не премина визуалната проверка. "+saved;
+        Record(notice);work?.BackupNotice(notice);
+    }
  }
  if(session.Visual!=null)Record(await session.Visual.Review(temp,ct));
  if(result!=null){
@@ -1242,6 +1252,7 @@ window.chrome.webview.postMessage("ready");
  if(tries==0)File.WriteAllText(Path.Combine(temp,"Program.original.txt"),code);
  var faults=result==null?ReadFaults(build.log):RuntimeFaults(code,result);
  var actualResult=result;
+ bool changeLayout=result!=null&&layoutWatch.Observe(result.Failure);
  int syntax=SyntaxErrors(code);
  Record($"Компилатор • {faults.Length} диагностики в Program.cs · синтактични грешки {syntax}");
  int phase=result!=null?0:syntax==0?1:2;
@@ -1262,13 +1273,18 @@ window.chrome.webview.postMessage("ready");
  feedback="Rejected change caused: "+string.Join(" | ",faults.Take(2).Select(f=>f.Detail))+". Try a different minimal edit.";
  code=bestCode;errors=bestErrors;faults=bestFaults;result=bestTest;
  }
- if(tries<limit&&(result!=null?UiEvidenceFix(code,result):syntax>0?StructuralFix(code,faults):InferredFix(code,bestLog)) is {} automatic&&previous.Add(automatic.Code)){
+ if(changeLayout){
+    state.LayoutStrategy();
+    feedback="Repeated layout defect. Recalculate parent client bounds and sibling spacing after scaling. Avoid previous positions. "+actualResult!.Failure;
+    tell("Три еднакви визуални дефекта · преизчислявам разположението · "+state.Model);
+ }
+ if(!changeLayout&&tries<limit&&(result!=null?UiEvidenceFix(code,result):syntax>0?StructuralFix(code,faults):InferredFix(code,bestLog)) is {} automatic&&previous.Add(automatic.Code)){
     pendingPatch=true;state.Applied();code=automatic.Code;
     tell("Roslyn · коригирам редове "+automatic.Lines);
     patch?.Invoke(new(tries+1,Preview:automatic.Diff));patch?.Invoke(new(tries+1,Diff:automatic.Diff,Source:code));
     Record(automatic.Diff);compileMessage="Компилирам след автоматичната поправка…";continue;
  }
- if(tries<limit&&result!=null&&ConditionCandidates(code,result).FirstOrDefault(f=>!previous.Contains(f.Code)) is {} condition){
+ if(!changeLayout&&tries<limit&&result!=null&&ConditionCandidates(code,result).FirstOrDefault(f=>!previous.Contains(f.Code)) is {} condition){
     conditionBaseline=result;
     previous.Add(condition.Code);state.Applied();pendingPatch=true;code=condition.Code;
     tell("Проверявам условието за въвеждане · ред "+condition.Lines);
@@ -1276,7 +1292,7 @@ window.chrome.webview.postMessage("ready");
     Record(condition.Diff);compileMessage="Повтарям всички проверки на интерфейса…";continue;
  }
  if(result?.Failure.StartsWith("Layout:")==true&&tries<limit&&
-    FixLayout(code,result.Failure) is { } layout&&previous.Add(layout.Fix.Code)){
+    (changeLayout?Reflow(code):FixLayout(code,result.Failure)) is { } layout&&previous.Add(layout.Fix.Code)){
     state.Applied();pendingPatch=true;code=layout.Fix.Code;
     tell($"Проверени поправки {tries}/{limit} · коригирам подредбата на прозореца…");
     work?.Mark("repair","active","Проверявам променената подредба");
@@ -1394,6 +1410,9 @@ window.chrome.webview.postMessage("ready");
  if(Pick(job) is not string name){Inform(Unavailable(job));return;}
  assignedName=name;SyncPicker();
  using var taskUsage=new UsageScope(this);
+ using var recovery=new RecoveryScope(InAuto?profiles.ToArray():[],job,msg=>{
+    if(!IsDisposed)BeginInvoke((Action)(()=>{if(!IsDisposed){status.Text=msg;Journal(msg);}}));
+ }).Activate();
  Diagnostics.Begin(job);
  var submittedPhoto=search==null?photo:null;if(submittedPhoto!=null)ClearAttachment();if(monitorPane.Visible)ToggleView(false);var question=search??input.Text.Trim();if(search==null)input.Clear();Say(search==null?"ТИ":"ТЪРСЕНЕ В BING",question,search==null?submittedPhoto:null);if(sources!=null)Say("ИЗТОЧНИЦИ • ОТКЪСИ",sources);
  active=new();UpdateResume();active.CancelAfter(TimeSpan.FromMinutes(WantsExe(question)?45:10));var ct=active.Token;

@@ -39,7 +39,7 @@ partial class Pilot {
             AppDomain.CurrentDomain.UnhandledException+=Crash;
             TaskScheduler.UnobservedTaskException+=Unobserved;
             writer.Start();
-            Event("startup");
+            Event("startup");Ram();
         }
         static void Crash(object sender,UnhandledExceptionEventArgs args){
             if(args.ExceptionObject is Exception e)Error("crash",e);

@@ -84,6 +84,7 @@ partial class Pilot {
         public void Progress(){seen.Clear();Level=0;invalid=0;}
         public void Applied(){invalid=0;}
         public void Stuck(){Level=2;}
+        public void LayoutStrategy(){Stuck();invalid=0;index=(index+1)%team.Length;}
         public void Observe(string raw){
             string key=raw.Trim();
             try{
