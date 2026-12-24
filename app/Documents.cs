@@ -68,7 +68,7 @@ partial class Pilot {
         documentStrip.Text="▤   "+Clip(label,Math.Max(12,(documentStrip.Parent!.Width-110)/9))+"   ⌄";
         documentStrip.Visible=true;
         tips.SetToolTip(documentStrip,string.Join("\n",documents.Select(x=>x.Name))+"\nНатисни за премахване. Съдържанието се чете при изпращане.");
-        input.PlaceholderText="Попитай за файловете или натисни Enter за обобщение…";
+        input.PlaceholderText="Опиши промяна, задай въпрос или натисни Enter за обобщение…";
     }
     void ClearDocuments(){
         documents.Clear();RefreshDocuments();
@@ -164,7 +164,8 @@ partial class Pilot {
     async Task RunDocuments(){
         string question=input.Text.Trim();
         if(question.Length==0)question=documents.Count==1?"Обобщи документа и посочи основните факти.":"Сравни документите и посочи общото и разликите.";
-        bool find=question.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||question.Equals("/stats",StringComparison.OrdinalIgnoreCase);
+        var intent=DocumentIntent(question);
+        bool find=intent?.Direct!=null||intent?.TaskText==""||question.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||question.Equals("/stats",StringComparison.OrdinalIgnoreCase);
         var job=Job.Summary;
         var id=find?"Търсене":Pick(job);
         if(id==null){Inform(Unavailable(job));return;}
@@ -182,9 +183,10 @@ partial class Pilot {
             send.Text="Стоп";assignedName=find?null:name;SyncPicker();
             if(monitorPane.Visible)ToggleView(false);
             input.Clear();
-            Say("ТИ",question+"\n📎 "+string.Join(", ",documents.Select(d=>d.Name)));
+            Say("ТИ",question+(documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name))));
+            if(intent!=null){await WriteFromChat(intent,question,name,cancel.Token);return;}
             await AnswerDocuments(question,name,cancel.Token);
-        }catch(OperationCanceledException){if(!IsDisposed)Say("LocalPilot","Анализът е прекъснат.");}
+        }catch(OperationCanceledException){if(!IsDisposed)Say("LocalPilot","Задачата е прекъсната.");}
         catch(Exception e){
             Diagnostics.Error("documents.error",e);
             if(!IsDisposed){Say("ГРЕШКА",e.Message);if(input.TextLength==0)input.Text=question;}

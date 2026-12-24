@@ -32,7 +32,7 @@ partial class Pilot {
                 parts.Add(new(location,value.Substring(start,n),statistic));start+=n;
             }
         }
-        static void ValidateZip(ZipArchive zip){
+        public static void ValidateZip(ZipArchive zip){
             long total=0;
             if(zip.Entries.Count>5000||zip.Entries.Any(e=>e.Length>48000000||(total+=e.Length)>120000000))
                 throw new InvalidDataException("Архивът е прекалено голям след разопаковане.");

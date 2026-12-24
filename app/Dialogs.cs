@@ -133,7 +133,7 @@ partial class Pilot {
         if(preview!=null){
             var codePanel=new Surface{Tint=Color.FromArgb(27,33,46)};
             codePanel.SetBounds(28,y,w-56,Math.Clamp(area.Height-y-145,110,295));
-            var codeView=new RichTextBox{Text=preview,BackColor=codePanel.Tint,ForeColor=Color.WhiteSmoke,ReadOnly=true,WordWrap=false,DetectUrls=false,Font=new Font("Consolas",15,GraphicsUnit.Pixel),BorderStyle=BorderStyle.None};
+            var codeView=new RichTextBox{Text=preview,BackColor=codePanel.Tint,ForeColor=Color.WhiteSmoke,ReadOnly=true,WordWrap=action=="Запази",DetectUrls=false,Font=new Font(action=="Запази"?"Segoe UI":"Consolas",15,GraphicsUnit.Pixel),BorderStyle=BorderStyle.None};
             codeView.SetBounds(14,14,codePanel.Width-28,codePanel.Height-28);codePanel.Controls.Add(codeView);
             d.Controls.Add(codePanel);y+=codePanel.Height+10;
         }

@@ -1,0 +1,90 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+partial class Pilot {
+    static string WrittenFolder=>Path.Combine(DefaultFolder,"Документи");
+    readonly Dictionary<string,string> docActions=new();
+    static bool WrittenFile(string path){
+        try{
+            return Path.GetDirectoryName(Path.GetFullPath(path))==WrittenFolder&&Path.GetFileName(path).StartsWith("LP-",StringComparison.Ordinal)
+                &&Writable(Path.GetExtension(path))&&File.Exists(path)&&!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+        }catch{return false;}
+    }
+    void DocumentAction(string command,string token){
+        if(!docActions.TryGetValue(token,out var path))return;
+        try{
+            if(!WrittenFile(path)){Inform("Не намирам файла в папката с документи.");return;}
+            if(command=="editDoc"){
+                if(active!=null){Inform("Изчакай текущата задача.");return;}
+                if((photo!=null||documents.Any(d=>d.FileName!=path))&&!AskUser(Notice.Info,"Да сменя ли прикачените файлове?","Ще остане само избраният файл.","Продължи",path))return;
+                AttachFiles([path]);input.Focus();return;
+            }
+            if(command=="showDoc")Process.Start(new ProcessStartInfo("explorer.exe","/select,\""+path+"\""){UseShellExecute=true});
+            if(command=="openDoc")Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
+        }catch(Exception e){Inform(e.Message,true);}
+    }
+    ToolStripMenuItem WritingMenu(){
+        var menu=new ToolStripMenuItem("Създай документ");
+        foreach(var (label,cmd) in new[]{("Word","word"),("Excel","excel"),("PDF","pdf"),("PowerPoint","pptx")})
+            menu.DropDownItems.Add(label,null,(_,_)=>{
+                if(active!=null)return;
+                input.Text="/"+cmd+" създай "+input.Text;
+                input.SelectionStart=input.TextLength;input.Focus();
+            });
+        return menu;
+    }
+    static string DescribeChange(DocChange change){
+        var label=change.op switch{
+            "replace"=>"Замени навсякъде","page"=>"Добави страница","slide"=>"Добави слайд","rotate"=>"Завърти страница",
+            "delete"=>"Изтрий","rewrite"=>"Пренапиши страница","heading"=>"Заглавие","cell"=>"Клетка","formula"=>"Формула",
+            "row"=>"Ред",_=>"Абзац"
+        };
+        return label+(change.at==""?"":"  „"+change.at+"“")+(change.text==""?"":"  →  "+change.text);
+    }
+    async Task WriteFromChat(WriteIntent intent,string question,string name,CancellationToken ct){
+        var (ext,task,edit,direct)=intent;
+        if(!Writable(ext)||edit&&(documents.Count!=1||!Path.GetExtension(documents[0].Name).Equals(ext,StringComparison.OrdinalIgnoreCase)))
+            throw BadChange("За редакция прикачи само един DOCX, XLSX, PPTX или PDF в избрания формат. За нов файл напиши например /word създай отчет.");
+        if(task==""){Say("LocalPilot","Опиши какво да съдържа файлът след командата или прикачи документ и опиши промяната.");return;}
+        string? path=edit?documents[0].FileName:null;
+        using var original=path==null?null:new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(original?.Length>FileLimit)throw BadChange("Файлът е над 25 MB.");
+        var plan=direct??await ComposeDocument(intent,name,ct);
+        ct.ThrowIfCancellationRequested();
+        if(plan.title==null||plan.changes==null||plan.changes.Count is <1 or >500||
+           plan.changes.Any(c=>c==null||c.text==null||c.at==null||!Operations(ext,edit).Contains(c.op))||
+           plan.changes.Sum(c=>(long)c.text.Length+c.at.Length)>250000)
+            throw BadChange("Невалиден или прекалено голям списък с промени. Раздели задачата.");
+        if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
+        string title=edit?Path.GetFileNameWithoutExtension(path)!:plan.title;
+        if(edit&&title.StartsWith("LP-")&&title.Length>26)title=System.Text.RegularExpressions.Regex.Replace(title,@"^LP-(.*)-\d{8}-\d{6}-[a-f0-9]{8}$","$1");
+        title=new string(title.Where(c=>char.IsLetterOrDigit(c)||c is ' ' or '-' or '_').Take(48).ToArray()).Trim();
+        if(title=="")title="Документ";
+        string destination=Path.Combine(WrittenFolder,$"LP-{title}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}{ext}");
+        bool reflow=ext==".pdf"&&plan.changes.Any(c=>c.op is "replace" or "rewrite");
+        string info=reflow?"Засегнатите PDF страници се създават наново само от текст. Губят снимки и оформление. Не използвай за заличаване на поверителни данни.":
+            edit?"Оригиналът остава непроменен. Провери предложените промени.":"Провери съдържанието на новия файл.";
+        var preview=(edit?"Източник • "+Path.GetFileName(path):"Заглавие • "+plan.title)+"\r\n\r\n"+string.Join("\r\n\r\n",plan.changes.Select(DescribeChange));
+        if(!AskUser(Notice.Write,edit?"Да запиша ли ново копие?":"Да създам ли файла?",info,"Запази",destination,preview)){
+            Say("LocalPilot","Отказано. Няма записан файл.");if(input.TextLength==0)input.Text=question;return;
+        }
+        status.Text="Създавам и проверявам файла…";
+        byte[]? bytes=null;
+        if(original!=null){bytes=new byte[original.Length];await original.ReadExactlyAsync(bytes,ct);}
+        using var data=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new WriteJob(bytes,plan)));
+        var result=await RunDocumentWorker(data,ext,true,ct);
+        ct.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(WrittenFolder);
+        await using(var file=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+            try{await file.WriteAsync(result.Output!,ct);await file.FlushAsync(ct);}
+            catch{file.Close();File.Delete(destination);throw;}
+        }
+        var prompt=question+(documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name)));
+        documents.Clear();documents.Add(new(destination));RefreshDocuments();
+        string message=(edit?"Записах ново копие":"Създадох файл")+" • **"+Path.GetFileName(destination)+"**\n\n"+
+            "Файлът е прикачен. Опиши следващата промяна или го махни от лентата над полето."+
+            (reflow?"\n\n"+info:"")+(ext==".xlsx"?"\n\nExcel ще преизчисли формулите при отваряне.":"");
+        Say("LocalPilot",message,document:destination);
+        history.Add(new("user",prompt));history.Add(new("assistant",message,Document:destination));Persist();
+    }
+}

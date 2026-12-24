@@ -525,8 +525,8 @@ void LayoutUI(){
  }
  string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"LocalPilot");
  
- record Turn(string role,string content,Snapshot? Plan=null,string? BuiltExe=null);
- void Replay(Turn t){if(t.Plan!=null)Post(new{kind="plan",key=Guid.NewGuid().ToString("N"),plan=t.Plan,done=true});Say(t.role=="user"?"ТИ":"LocalPilot",t.content,exe:TurnExe(t));}
+ record Turn(string role,string content,Snapshot? Plan=null,string? BuiltExe=null,string? Document=null);
+ void Replay(Turn t){if(t.Plan!=null)Post(new{kind="plan",key=Guid.NewGuid().ToString("N"),plan=t.Plan,done=true});Say(t.role=="user"?"ТИ":"LocalPilot",t.content,exe:TurnExe(t),document:t.Document);}
  string? photo;
  FlowLayoutPanel strip=new(){Dock=DockStyle.Bottom,Height=54,AutoScroll=true,WrapContents=false};
  CheckBox save=new(){Text="Пази чата",AutoSize=true,Checked=true};
@@ -572,6 +572,7 @@ void LayoutUI(){
  List<Turn> history=new();
  CancellationTokenSource? active;
  [STAThread] static void Main(string[] args){
+ if(args is ["--document-write",var writeExt]){DocumentWorker(writeExt,true);return;}
  if(args is ["--document-read",var ext]){DocumentWorker(ext);return;}
  ApplicationConfiguration.Initialize();
  if(args is ["--diagnostics"]){using var report=new DiagnosticReport();Application.Run(report);return;}
@@ -694,7 +695,7 @@ void LayoutUI(){
     if(draft)EndRecall();
     return true;
  }
- void ResetFeed(){ClearDocuments();sentMessages.Clear();EndRecall();buildActions.Clear();log.Clear();queued.Clear();Post(new{kind="clear"});}
+ void ResetFeed(){ClearDocuments();sentMessages.Clear();EndRecall();buildActions.Clear();docActions.Clear();log.Clear();queued.Clear();Post(new{kind="clear"});}
  async Task BuildFeed(){
  try{
  chat.CreationProperties=new(){UserDataFolder=Path.Combine(root,"ChatView")};
@@ -705,6 +706,9 @@ void LayoutUI(){
  core.NewWindowRequested+=(_,e)=>e.Handled=true;
  core.NavigationStarting+=(_,e)=>{if(e.Uri!="about:blank"&&!e.Uri.StartsWith("data:text/html"))e.Cancel=true;};
  core.WebMessageReceived+=(_,e)=>{var payload=e.TryGetWebMessageAsString();
+ if(e.Source=="about:blank"&&payload.Split(':',2) is ["openDoc" or "editDoc" or "showDoc",var docKey]){
+    BeginInvoke((Action)(()=>DocumentAction(payload.Split(':')[0],docKey)));return;
+ }
  if(e.Source=="about:blank"&&payload.Split(':',2) is ["runBuild" or "showBuild",var token]&&buildActions.TryGetValue(token,out var file)){
     BeginInvoke((Action)(()=>{if(buildActions.ContainsKey(token))OpenBuild(file,payload.StartsWith("runBuild:",StringComparison.Ordinal));}));return;
  }
@@ -993,6 +997,13 @@ window.chrome.webview.addEventListener("message",e=>{
  if(m.note)node("div",a,m.who,"note");
  last=node("section",a);raw=m.text;
  if(m.mine)last.textContent=raw;else format(last,raw);
+ if(m.docToken){
+  const actions=node("div",a,null,"build-actions");
+  for(const [cmd,label] of [["showDoc","Покажи в папката"],["editDoc","Редактирай"],["openDoc","Отвори"]]){
+   const b=node("button",actions,label);b.type="button";
+   b.onclick=()=>window.chrome.webview.postMessage(cmd+":"+m.docToken);
+  }
+ }
  if(m.buildToken){
   const actions=node("div",a,null,"build-actions");
   for(const [cmd,label,path] of [
@@ -1018,13 +1029,15 @@ window.chrome.webview.postMessage("ready");
 """);
  }catch(Exception e){if(!IsDisposed){feedFailed=true;chat.Visible=false;log.Visible=!welcome.Visible;status.Text=e.Message;}}
  }
- void Say(string who,string msg,string? img=null,string? time=null,bool step=false,string? exe=null){
+ void Say(string who,string msg,string? img=null,string? time=null,bool step=false,string? exe=null,string? document=null){
  welcome.Visible=false;chat.Visible=!monitorPane.Visible&&!feedFailed;log.Visible=!monitorPane.Visible&&feedFailed;
  bool mine=who=="ТИ"||who.StartsWith("ТЪРСЕНЕ В ",StringComparison.Ordinal);
  if(mine&&!string.IsNullOrWhiteSpace(msg)){EndRecall();sentMessages.Add(msg);}
  string? buildToken=null;
  if(exe!=null&&!mine){buildToken=Guid.NewGuid().ToString("N");buildActions.Add(buildToken,exe);}
- Post(new{kind="line",buildToken,who,text=msg,mine,img,time,step,build=step&&building,note=!mine&&time==null&&who!="LocalPilot"&&who!="LOCALPILOT"});
+ string? docToken=null;
+ if(document!=null&&!mine&&WrittenFile(document)){docToken=Guid.NewGuid().ToString("N");docActions.Add(docToken,document);}
+ Post(new{kind="line",docToken,buildToken,who,text=msg,mine,img,time,step,build=step&&building,note=!mine&&time==null&&who!="LocalPilot"&&who!="LOCALPILOT"});
  log.AppendText(who+"\n"+msg+"\n\n");
  }
 
@@ -1541,7 +1554,7 @@ window.chrome.webview.postMessage("ready");
  }
  async Task Run(string? search=null,string? sources=null){
  if(active!=null){Diagnostics.StopRequested();active.Cancel();return;}
- if(search==null&&documents.Count!=0){
+ if(search==null&&(documents.Count!=0||!resuming&&photo==null&&DocumentIntent(input.Text)!=null)){
     if(resuming){Inform("Махни документите преди продължаване на задачата.");return;}
     await RunDocuments();return;
  }
