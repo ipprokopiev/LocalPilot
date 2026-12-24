@@ -36,7 +36,7 @@ partial class Pilot {
             m=Regex.Match(p,@"(?i)^(?:свали|изтегли)\s+(.+)$");
             if(m.Success)return new WebStep("download",m.Groups[1].Value);
             var quick=ParseWeb(p);
-            if(quick==null||ResearchTask(p)&&quick.Action is "read" or "click" or "search")return new WebStep("adapt",p);
+            if(quick==null||ResearchTask(p)&&quick.Provider==null&&quick.Action is "read" or "click" or "search")return new WebStep("adapt",p);
             return quick;
         }).ToList();
     }
@@ -91,7 +91,7 @@ partial class Pilot {
             var s when int.TryParse(s,out var n)=>n,_=>1
         };
         bool pricing=Regex.IsMatch(goal,@"(?i)цена|цени|евтин|price|cheap");
-        bool Evidence(WebSource p)=>!new Uri(p.Url).Host.EndsWith("bing.com",StringComparison.OrdinalIgnoreCase)&&
+        bool Evidence(WebSource p)=>!EngineHost(new Uri(p.Url).Host)&&
             (!pricing||Regex.IsMatch(p.Text,@"(?i)(?:\d\s*(?:€|лв|eur|bgn|usd|£|\$)|[€$£]\s*\d)"));
         var domain=Regex.Match(goal,@"(?i)(?:^|\s)((?:https?://)?(?:[\w-]+\.)+[\p{L}]{2,}(?:/[\w./-]*)?)(?=\s|[,!?]|$)");
         if(domain.Success&&KnownAddress(domain.Groups[1].Value) is string direct&&view?.CoreWebView2 is {} initial&&(!ValidUrl(initial.Source)||Origin(initial.Source)!=Origin(direct))){
@@ -168,10 +168,10 @@ partial class Pilot {
             switch(action){
                 case "search":
                     if(value.Length<2||value.Length>160||value.Contains('\n')||SensitiveWebAction(value)){Retry("Невалидно търсене.");continue;}
-                    label="Търся в Bing";
-                    if(!AskUser(Notice.Search,"Да изпратя ли търсенето до Bing?","Провери текста преди изпращане.","Търси",value))throw new Exception("Търсенето е отказано.");
+                    label="Търся с "+engine.Name;
+                    if(!AskUser(Notice.Search,"Да изпратя ли търсенето до "+engine.Name+"?","Провери текста преди изпращане.","Търси",value))throw new Exception("Търсенето е отказано.");
                     ct.ThrowIfCancellationRequested();
-                    core.Navigate("https://www.bing.com/search?q="+Uri.EscapeDataString(value));break;
+                    core.Navigate(engine.Url(value));break;
                 case "newtab":
                     if(webTabs.Count>=10){Retry("Лимит на разделите. Използвай link.");continue;}
                     if(!ConfirmWebLink(item!.Href))throw new Exception("Отварянето е отказано.");

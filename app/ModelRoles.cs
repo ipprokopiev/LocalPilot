@@ -203,16 +203,43 @@ partial class Pilot {
         sdSwitch.Location=new Point(256,d.ClientSize.Height-57);
         info.SetToolTip(sdSwitch,"След запазване LocalPilot ще проверява и локалния WebUI на порт 7860.");
         d.Controls.AddRange([tabJobs,tabModels,close,form,catalog,cancel,apply,resetRoles,update,sdSwitch]);d.CancelButton=cancel;
+        var tabSearch=Btn("Търсачка");tabSearch.SetBounds(428,66,165,40);
+        var searchPanel=new Panel{Bounds=form.Bounds,AutoScroll=true};
+        d.Controls.AddRange([tabSearch,searchPanel]);
+        Caption(searchPanel,"Търсачка по подразбиране",6,4,700,34,21,true);
+        Caption(searchPanel,"Използва се от чата, „Търси ↗“, адресната лента и уеб агента във всички режими.",6,42,704,46,15);
+        var selectedEngine=engine;
+        var choices=new List<Button>();
+        void Choose(SearchEngine option){
+            selectedEngine=option;
+            foreach(var button in choices){
+                var item=(SearchEngine)button.Tag!;
+                bool chosen=item==option;
+                button.Text=(chosen?"✓    ":"      ")+item.Name+"     ·     "+new Uri(item.Home).Host;
+                button.BackColor=chosen?Color.FromArgb(229,239,255):soft;
+                button.ForeColor=chosen?blue:ink;
+                button.AccessibleName=item.Name+(chosen?" • избрана":"");
+            }
+        }
+        foreach(var option in engines){
+            var button=Btn("");button.Tag=option;button.TextAlign=ContentAlignment.MiddleLeft;
+            button.Padding=new(14,0,0,0);button.SetBounds(6,94+choices.Count*59,700,51);
+            choices.Add(button);searchPanel.Controls.Add(button);
+            button.Click+=(_,_)=>Choose(option);
+        }
+        Choose(engine);
+        Caption(searchPanel,"Можеш да посочиш друга търсачка само за една заявка, например „Потърси в Google влакове до Варна“.",6,335,695,54,15);
         var draft=new Dictionary<Job,string>(assignments);
         var controls=new Dictionary<Job,ComboBox>();
-        void Switch(bool list){
-            form.Visible=!list;catalog.Visible=list;resetRoles.Visible=!list;
-            foreach(var b in new[]{tabModels,tabJobs}){
-                bool selected=(b==tabModels)==list;
+        void Switch(bool list,bool search=false){
+            form.Visible=!list&&!search;catalog.Visible=list;resetRoles.Visible=!list&&!search;
+            searchPanel.Visible=search;sdSwitch.Visible=update.Visible=!search;
+            foreach(var b in new[]{tabModels,tabJobs,tabSearch}){
+                bool selected=b==(search?tabSearch:list?tabModels:tabJobs);
                 b.BackColor=selected?blue:soft;b.ForeColor=selected?Color.White:ink;
             }
         }
-        tabJobs.Click+=(_,_)=>Switch(false);tabModels.Click+=(_,_)=>Switch(true);
+        tabJobs.Click+=(_,_)=>Switch(false);tabModels.Click+=(_,_)=>Switch(true);tabSearch.Click+=(_,_)=>Switch(false,true);
         void Draw(){
             controls.Clear();
             foreach(var container in new[]{form,catalog}){
@@ -295,11 +322,11 @@ partial class Pilot {
         resetRoles.Click+=(_,_)=>{foreach(var box in controls.Values)box.SelectedIndex=0;};
         update.Click+=async(_,_)=>{update.Enabled=sdSwitch.Enabled=apply.Enabled=false;try{await RefreshProfiles(true);if(!d.IsDisposed)Draw();}finally{if(!d.IsDisposed)update.Enabled=sdSwitch.Enabled=apply.Enabled=true;}};
         apply.Click+=(_,_)=>{
-            try{SaveRoles(controls.ToDictionary(k=>k.Key,k=>((Option)k.Value.SelectedItem!).Key),sdSwitch.Checked);d.DialogResult=DialogResult.OK;}
+            try{SaveRoles(controls.ToDictionary(k=>k.Key,k=>((Option)k.Value.SelectedItem!).Key),sdSwitch.Checked);SaveEngine(selectedEngine);d.DialogResult=DialogResult.OK;}
             catch(Exception e){info.Show(e.Message,apply,0,-40,3000);}
         };
         Draw();Switch(discovered.Count>0);
-        if(d.ShowDialog(this)==DialogResult.OK)status.Text=InAuto?"Настройките за AUTO са запазени.":"Запазено. Избери AUTO от менюто над чата, за да използваш тези настройки.";
+        if(d.ShowDialog(this)==DialogResult.OK)status.Text="Настройките са запазени. Търсачка • "+engine.Name;
         discovered.Clear();settingsKey.Text="Модели и задачи";
     }
     async Task MakeImage(string question,string id,CancellationToken ct){

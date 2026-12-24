@@ -95,7 +95,7 @@ partial class Pilot {
         if(description.Length>0)LabelRow(description,F(16),muted,Math.Min(165,area.Height/4),17);
         if(value.Length>0){
             var card=new Surface{Tint=Color.FromArgb(244,246,250)};
-            string caption=title=="План на тестовете"?"Тествана програма":sites!=null&&kind==Notice.Search?"Стъпки в браузъра":success||preview!=null?Path.GetFileName(value):kind switch{Notice.Cart=>"Продукт и количество",Notice.Search=>"Заявка към Bing",Notice.Link=>"Уеб адрес",_=>"Местоположение"};
+            string caption=title=="План на тестовете"?"Тествана програма":sites!=null&&kind==Notice.Search?"Стъпки в браузъра":success||preview!=null?Path.GetFileName(value):kind switch{Notice.Cart=>"Продукт и количество",Notice.Search=>"Заявка към "+engine.Name,Notice.Link=>"Уеб адрес",_=>"Местоположение"};
             string shown=success?Path.GetDirectoryName(value)??value:value;
             var copy=Btn("\uE8C8");copy.Font=new Font("Segoe MDL2 Assets",18,GraphicsUnit.Pixel);copy.BackColor=card.Tint;copy.ForeColor=blue;
             copy.AccessibleName=path?"Копирай пълния път":"Копирай текста";

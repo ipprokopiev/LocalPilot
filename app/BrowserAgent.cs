@@ -11,12 +11,12 @@ partial class Pilot {
     int navigationVersion;
     string? pageFailure;
     Action<bool>? browserLanding;
-    record WebStep(string Action,string Value);
+    record WebStep(string Action,string Value,SearchEngine? Provider=null);
     record Element(int Id,string Role,string Name,string Href,bool Result);
     static string Clean(string input)=>input.Trim(' ','\n','\r','\t','„','“','”','"','«','»');
     static bool IsWebRequest(string q){
         if(CartRequest(q)||Regex.IsMatch(q,@"(?i)^(?:сравни (?:отворените )?раздели|(?:отвори )?нов раздел|превключи (?:към|на) раздел )"))return true;
-        return Regex.IsMatch(q,@"(?i)^(?:/web\b|(?:уеб агент|браузър)\s*[:,]|(?:отвори|зареди|посети)\s+(?:сайта\s+)?(?:https?://|www\.|[\w-]+\.[\w-]+|гугъл|google|youtube|уикипедия|wikipedia|github|bing|браузъра|първия резултат)|(?:търси|потърси|намери)\s+(?:в интернет|в браузъра|в google|в bing|в гугъл)\b|(?:превърти|скролни|скролирай|презареди страницата|обобщи страницата|прочети страницата|натисни бутона|натисни връзката)\b)");
+        return Regex.IsMatch(q,@"(?i)^(?:/web\b|(?:уеб агент|браузър)\s*[:,]|(?:отвори|зареди|посети)\s+(?:сайта\s+)?(?:https?://|www\.|[\w-]+\.[\w-]+|гугъл|google|youtube|уикипедия|wikipedia|github|bing|duckduckgo|brave|браузъра|първия резултат)|(?:търси|потърси|намери)\s+(?:в интернет|в браузъра|в google|в bing|в гугъл|в бинг|в duckduckgo|в ddg|в brave)\b|(?:превърти|скролни|скролирай|презареди страницата|обобщи страницата|прочети страницата|натисни бутона|натисни връзката)\b)");
     }
     void MarkWeb(string text){
         webPhase=text;
@@ -25,8 +25,7 @@ partial class Pilot {
     static string? KnownAddress(string value){
         var s=Clean(value).TrimEnd('.',',','!');
         return s.ToLowerInvariant() switch {
-            "google" or "гугъл"=>"https://www.google.com/",
-            "bing"=>"https://www.bing.com/",
+            _ when EngineNamed(s) is {} provider=>provider.Home,
             "youtube" or "ютуб"=>"https://www.youtube.com/",
             "уикипедия" or "wikipedia"=>"https://bg.wikipedia.org/",
             "github"=>"https://github.com/",
@@ -41,8 +40,8 @@ partial class Pilot {
         var url=KnownAddress(open.Success?open.Groups[1].Value:q);
         if(url!=null)return new("open",url);
         if(M(@"^(?:отвори браузъра|браузър|помощ|help)$").Success)return new("help","");
-        var search=M(@"^(?:търси|потърси|намери|search)(?:\s+в\s+(интернет|браузъра|bing|google|гугъл))?\s*[: ]\s*(?:за )?(.+)$");
-        if(search.Success)return new(search.Groups[1].Value.ToLowerInvariant() is "google" or "гугъл"?"google":"search",Clean(search.Groups[2].Value));
+        var search=M(@"^(?:търси|потърси|намери|search)(?:\s+в\s+(интернет|браузъра|bing|бинг|google|гугъл|duckduckgo|ddg|brave(?: search)?))?\s*[: ]\s*(?:за )?(.+)$");
+        if(search.Success)return new("search",Clean(search.Groups[2].Value),EngineNamed(search.Groups[1].Value));
         if(M(@"^(?:върни се |иди )?назад$").Success)return new("back","");
         if(M(@"^(?:иди )?напред$").Success)return new("forward","");
         if(M(@"^(презареди|обнови|опресни)( страницата)?$").Success)return new("refresh","");
@@ -76,7 +75,7 @@ partial class Pilot {
         let label=((role!=='field'&&el.innerText)||el.getAttribute('aria-label')||el.title||el.placeholder||el.labels?.[0]?.innerText||(role==='button'?el.value:'')||el.name||'').trim().replace(/\s+/g,' ').slice(0,125);
         if(role==='field'&&/парола|код за|карта|password|card number|cvv|passcode|otp/i.test(label))continue;
         if(!label&&role!=='field')continue;
-        out.push({Id:out.length+1,Role:role,Name:label||'Поле',Href:role==='link'?el.href:'',Result:role==='link'&&!!(el.matches('li.b_algo h2 a, .result__a, h3 a')||el.querySelector('h3')),el});
+        out.push({Id:out.length+1,Role:role,Name:label||'Поле',Href:role==='link'?el.href:'',Result:role==='link'&&!!(el.matches('li.b_algo h2 a, .result__a, h3 a, [data-testid=result-title-a], .result-header, .heading-serpresult, .result-content a.l1')||el.querySelector('h3')),el});
         if(out.length>=180)break;
       }
       return out;
@@ -152,7 +151,7 @@ partial class Pilot {
         MarkWeb((fill?"Попълних полето • ":item.Role=="link"?"Отварям • ":"Натиснах • ")+item.Name);
         await WaitPage(ct);if(item.Role=="link"&&core.Source==item.Href&&url!=core.Source)RememberLink(url,item);return true;
     }
-    const string webHelp="Опитай „нов раздел example.com“, „сравни разделите“, „виж екрана“, „качи файл“ или „свали 3 и анализирай“. Пиши в чата например „Отвори example.com“, „Потърси в Bing прогноза за Варна“, „Покажи връзките“, „Натисни 3“, „Превърти надолу“ или „Обобщи страницата“. В онлайн магазин опитай „Добави 2 бр. от този продукт в кошницата“ или посочи точното име. Ще поискам потвърждение преди добавяне. За други задачи използвай „Уеб агент“. Не въвеждай пароли и банкови данни в чата.";
+    const string webHelp="Опитай „нов раздел example.com“, „сравни разделите“, „виж екрана“, „качи файл“ или „свали 3 и анализирай“. Пиши в чата например „Отвори example.com“, „Потърси в интернет прогноза за Варна“, „Покажи връзките“, „Натисни 3“, „Превърти надолу“ или „Обобщи страницата“. В онлайн магазин опитай „Добави 2 бр. от този продукт в кошницата“ или посочи точното име. Ще поискам потвърждение преди добавяне. За други задачи използвай „Уеб агент“. Не въвеждай пароли и банкови данни в чата.";
     async Task DriveWeb(string original,string modelName,CancellationToken ct){
         var request=Regex.Replace(original,@"(?i)^(?:/web\b|(?:уеб агент|браузър)\s*[:,])\s*","").Trim();
         usingGrant=false;driving=true;
@@ -180,10 +179,11 @@ partial class Pilot {
                 string prefix=$"{++i}/{steps.Count}  ·  ";
                 live?.Start("web"+i);var val=step.Value;
                 if(step.Action=="help"){result=webHelp;break;}
-                if(step.Action is "open" or "search" or "google"){
+                if(step.Action is "open" or "search"){
+                    var provider=step.Provider??engine;
                     string address=step.Action=="open"?KnownAddress(val)??throw new Exception("Посочи пълен уеб адрес."):
-                        (step.Action=="google"?"https://www.google.com/search?q=":"https://www.bing.com/search?q=")+Uri.EscapeDataString(val);
-                    MarkWeb(prefix+(step.Action=="open"?"Отварям "+new Uri(address).Host:"Търся в "+(step.Action=="google"?"Google":"Bing")+" • "+val));
+                        provider.Url(val);
+                    MarkWeb(prefix+(step.Action=="open"?"Отварям "+new Uri(address).Host:"Търся с "+provider.Name+" • "+val));
                     pageFailure=null;core.Navigate(address);
                     await WaitPage(ct);
                     result="Заредих **"+core.DocumentTitle+"**.";live?.Mark("web"+i,"ok");

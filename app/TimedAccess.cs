@@ -82,11 +82,11 @@ partial class Pilot {
         return true;
     }
     bool ConfirmWebPlan(List<WebStep> steps){
-        var sites=steps.Where(p=>p.Action is "open" or "search").Select(p=>p.Action=="search"?"https://www.bing.com":
+        var sites=steps.Where(p=>p.Action is "open" or "search").Select(p=>p.Action=="search"?Origin((p.Provider??engine).Home):
             Origin(KnownAddress(p.Value)??throw new Exception("Провери адреса на сайта."))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if(sites.Length==0)return true;
         string DescribeStep(WebStep p)=>p.Action switch{
-            "open"=>"Отвори","read"=>"Прочети","search"=>"Търси в Bing","click"=>"Натисни","scroll"=>"Превърти","back"=>"Назад","forward"=>"Напред","list"=>"Покажи елементите","refresh"=>"Обнови",_=>p.Action};
+            "open"=>"Отвори","read"=>"Прочети","search"=>"Търси с "+(p.Provider??engine).Name,"click"=>"Натисни","scroll"=>"Превърти","back"=>"Назад","forward"=>"Напред","list"=>"Покажи елементите","refresh"=>"Обнови",_=>p.Action};
         return ConfirmBrowsing("Да изпълня ли тези стъпки?",string.Join("\n",steps.Select((p,i)=>$"{i+1}. {DescribeStep(p)}  {p.Value}")),sites,true);
     }
     bool ConfirmWebLink(string address)=>ConfirmBrowsing("Да отворя ли връзката?",address,[Origin(address)],false);

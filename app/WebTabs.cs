@@ -3,7 +3,7 @@ using System.Text.Json;
 using Browser=Microsoft.Web.WebView2.WinForms.WebView2;
 
 partial class Pilot {
-    sealed record WebTab(Panel Panel,Browser Browser,Action<bool> Landing,Label Title){
+    sealed record WebTab(Panel Panel,Browser Browser,Action<bool> Landing,Label Title,Action RefreshSearch){
         public bool Loading;
         public string? Error;
     }
@@ -51,6 +51,7 @@ partial class Pilot {
                 if(active!=null||input.TextLength>0||documents.Count!=0||photo!=null){Inform("Изпрати или запази черновата преди сравнение.");return;}
                 input.Text="/web сравни разделите";await Run();
             });
+            popup.Items.Add(SearchMenu());
             popup.Items.Add("Изчисти паметта за навигация",null,(_,_)=>{
                 try{File.Delete(WebMemoryFile);status.Text="Паметта за навигация е изчистена.";}catch(Exception ex){Inform(ex.Message,true);}
             });

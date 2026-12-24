@@ -50,6 +50,7 @@ partial class Pilot {
             var target=cmd;popup.Items.Add(cmd.Text,null,(_,_)=>target.PerformClick());
         }
         popup.Items.Add(new ToolStripSeparator());
+        popup.Items.Add(SearchMenu());
         popup.Items.Add("Диагностика и логове…     F12",null,(_,_)=>ShowReport());
         popup.Items.Add("Екип от AI агенти…",null,(_,_)=>ShowAgents());
         popup.Items.Add("Публикувай проект в GitHub…",null,(_,_)=>{
