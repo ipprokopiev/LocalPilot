@@ -127,14 +127,25 @@ class Setup : Form {
  if(!test.WaitForExit(45000)){test.Kill();test.WaitForExit();throw new TimeoutException("Проверката на новата версия отне твърде дълго.");}
  if(test.ExitCode!=0)throw new InvalidDataException("Новата версия не премина проверката за стартиране. Провери WebView2. Файловете на текущата инсталация са запазени.");
  }}
+ // The app starts the updater from FormClosed and can exit between any two
+ // process queries. Only ignore a failed lookup after confirming the exit.
+ static bool waitForParent(Process parent){
+    if(parent.WaitForExit(0))return true;
+    try{
+        if(!string.Equals(parent.ProcessName,"LocalPilot",StringComparison.OrdinalIgnoreCase))return false;
+    }catch(InvalidOperationException){if(parent.WaitForExit(0))return true;throw;}
+    catch(System.ComponentModel.Win32Exception){if(parent.WaitForExit(0))return true;throw;}
+    return parent.WaitForExit(90000);
+ }
  static bool runningFrom(string directory){
     bool busy=false;
     foreach(var process in Process.GetProcessesByName("LocalPilot")){
         using(process){
             try{
-                string path=process.MainModule.FileName;
+                if(process.WaitForExit(0))continue;
+                string path=process.MainModule?.FileName;
                 if(string.IsNullOrEmpty(path)||string.Equals(Path.GetDirectoryName(path),Path.GetFullPath(directory),StringComparison.OrdinalIgnoreCase))busy=true;
-            }catch(InvalidOperationException){if(!process.HasExited)busy=true;}
+            }catch(InvalidOperationException){if(!process.WaitForExit(0))busy=true;}
             catch(System.ComponentModel.Win32Exception){busy=true;}
         }
     }
@@ -268,10 +279,13 @@ class Setup : Form {
  ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
  Application.EnableVisualStyles(); if(args.Length==2&&args[0]=="--update"){
  try{
- int pid=int.Parse(args[1]);
- try{using(var parent=Process.GetProcessById(pid)){
- if(parent.ProcessName!="LocalPilot"||!parent.WaitForExit(90000))return 4;}}
- catch(ArgumentException){}
+ int pid;
+ if(!int.TryParse(args[1],out pid)||pid<=0)return 4;
+ Process parent;
+ try{parent=Process.GetProcessById(pid);}
+ catch(ArgumentException){parent=null;}
+ if(parent!=null)using(parent){
+ if(!waitForParent(parent))return 4;}
  string marker=Path.Combine(target,".lp-installed");
  if(File.Exists(marker)&&Version.Parse(File.ReadAllText(marker))>=Version.Parse("__VERSION__"))return 0;
  deploy();

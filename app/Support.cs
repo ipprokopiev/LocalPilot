@@ -84,7 +84,7 @@ partial class Pilot {
             return new(Prefix+Guid.NewGuid().ToString("N")[..10],Seal(bytes),truncated);
         }
 
-        static async Task<string> Gh(string[] args,string? input=null){
+        internal static async Task<string> Gh(string[] args,string? input=null){
             var info=new ProcessStartInfo(Cli){
                 CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(Cli)!,
                 RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true,
@@ -95,7 +95,7 @@ partial class Pilot {
             info.Environment["GH_NO_UPDATE_NOTIFIER"]="1";
             foreach(var arg in args)info.ArgumentList.Add(arg);
             using var process=Process.Start(info)!;
-            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(input==null?10:60));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(args[0]=="release"?600:input==null?30:60));
             try{
                 var output=process.StandardOutput.ReadToEndAsync();
                 var errors=process.StandardError.ReadToEndAsync();

@@ -74,6 +74,7 @@ partial class Pilot {
         var report=Path.Combine(folder,"requirements.txt");
         var files=AppSources(folder);
         string info=files.Length>1?"\nИзходен код · "+string.Join(", ",files.Select(Path.GetFileName)):"";
+        info+=DeliverySummary(exe);
         if(!File.Exists(report))return info;
         var rows=File.ReadAllLines(report);
         return info+"\n"+rows.FirstOrDefault()+"\n"+string.Join("\n",rows.Skip(1).Where(x=>x.StartsWith("? ")))+"\nОтчет за изискванията • "+report;

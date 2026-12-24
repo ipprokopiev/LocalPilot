@@ -404,9 +404,9 @@ partial class Pilot:Form{
  watchCode.Visible=monitorPane.Visible=false;watchCode.Text="Виж кода";attempts.Items.Clear();
  versions.Clear();diffIndexes.Clear();inPatch=false;liveEditor.Clear();eventsBox.Clear();followCode.Checked=true;received=0;
  }
- void StartMonitor(string name){
+ void StartMonitor(string name,string check="Проверявам .NET 10 SDK…"){
  ResetMonitor();building=true;builderName=name;buildClock.Restart();EnableCode();
- Journal("Модел • "+name);SetStage("Проверявам .NET 10 SDK…");
+ Journal("Модел • "+name);SetStage(check);
  }
  void SetStage(string text,bool writing=false){
  if(IsDisposed)return;
@@ -1159,13 +1159,15 @@ window.chrome.webview.postMessage("ready");
  const string app="MyApp";
  File.WriteAllText(Path.Combine(temp,"global.json"),"""{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}""");
  File.WriteAllText(Path.Combine(temp,"NuGet.Config"),"<configuration><packageSources><clear /></packageSources></configuration>");
- File.WriteAllText(Path.Combine(temp,app+".csproj"),SingleProject);
+ bool terminal=work?.Terminal??ConsoleGoal(question);
+ File.WriteAllText(Path.Combine(temp,app+".csproj"),terminal?ConsoleProject:SingleProject);
  string errors="",code="";
  async Task Generate(bool fallback){
  work?.Start("code");tell(fallback?"Пренаписвам целия Program.cs по твой избор…":"Пиша C# кода…");
  var prompt="Write concise working C# for .NET 10 Windows Forms, one self-contained Program.cs. Only implement requested behavior. For simple tasks use one short [STAThread] static void Main() with local variables and direct event handlers. Use ApplicationConfiguration.Initialize() for startup. Construct controls in code. Add every visible control to its parent with form.Controls.Add(control) before Application.Run(form). No designer, partial classes, InitializeComponent, placeholders, third-party packages, scripts or shell commands. Bulgarian UI. Use loops for repeated controls. No timers, automatic changes, action limits or programmatic exit unless explicitly requested. Return only complete compilable C# source, no markdown.";
  if(work?.Complex==true)prompt="Write complete .NET 10 WinForms C# with multiple independent top-level classes in one source stream. The host separates classes into files. Use all usings first. No namespace. Use a short Program class with [STAThread] Main, ApplicationConfiguration.Initialize() and Application.Run(new MainForm()). Keep the implementation small: normally just Program and MainForm : Form, one constructor per class. Add separate classes only for substantial domain logic. Avoid redundant layers, duplicated methods, unused code, comments, empty handlers and sample data. Use simple event lambdas or methods; every handler must be wired and fully implemented. Add each control to its parent with Controls.Add or Controls.AddRange. Use a layout panel or explicit non-overlapping positions with sufficient form ClientSize. Handle empty inputs, initial state and updates. Implement every original requirement fully. Bulgarian UI, no placeholders, scripts, markdown, external packages, designer, InitializeComponent or partial classes. Return only compilable source.";
- prompt+=GenerationChecks(question);
+ if(terminal)prompt="Return complete C# .NET 10 console source for Program.cs only. No markdown, GUI, external packages or shell commands. Use stdin and stdout with UTF-8. Read only requested input, handle invalid data and EOF, produce exact requested output, no pauses or extra prompts. Finish after processing. Use Bulgarian for user messages.";
+ else prompt+=GenerationChecks(question);
  var messages=new List<object>{new{role="system",content=prompt},new{role="user",content=question+work?.Context}};
  if(fallback){messages.Add(new{role="assistant",content=code});messages.Add(new{role="user",content="Preserve the application and return the corrected full file. Compiler errors: "+errors});}
  code=await GenerateWithHandoff(work?.Writers??[name],messages,question,temp,ct,tell,stream,work);
@@ -1260,10 +1262,10 @@ window.chrome.webview.postMessage("ready");
  TestResult? result=null;
  if(build.code==0&&File.Exists(exe)&&allowTest!=null){
  work?.Mark("build","ok");work?.Start("test");testing??=allowTest(code);
- if(testing==false){work?.Mark("test","skip","Тестовете са пропуснати");work?.Mark("visual","skip","Без снимка и визуален тест");}
+ if(testing==false){work?.Mark("test","skip","Тестовете са пропуснати");if(!terminal)work?.Mark("visual","skip","Без снимка и визуален тест");}
  if(testing==true){
- session!.Visual?.Begin();tell("Тествам · "+StageName(TestKind(question))+"…");
- try{result=await Task.Run(()=>WindowTests.Run(exe,question,ct,session!,app),ct);}
+ if(!terminal)session!.Visual?.Begin();tell("Тествам · "+(terminal?"конзолен вход и изход":StageName(TestKind(question)))+"…");
+ try{result=terminal?await session!.ConsoleTest(app,exe,null,question,Clip(code,850),ct):await Task.Run(()=>WindowTests.Run(exe,question,ct,session!,app),ct);}
  catch(NoCoverage e){
  work?.Mark("test","unknown","Без функционална проверка");Record(e.Message);File.AppendAllText(Path.Combine(temp,"tests.txt"),"Без функционална проверка • "+e.Message+"\n");
  if(bestStage==0||verifyingGap&&acceptedTest?.Passed==true)
@@ -1276,7 +1278,7 @@ window.chrome.webview.postMessage("ready");
         Record(notice);work?.BackupNotice(notice);
     }
  }
- if(session.Visual!=null)Record(await session.Visual.Review(temp,ct));
+ if(!terminal&&session!.Visual!=null)Record(await session.Visual.Review(temp,ct));
  if(result!=null){
  Diagnostics.Test(result);
  if(result.Failure.StartsWith("Layout:"))work?.Mark("test","todo","Функционални тестове след поправката");else work?.Mark("test",result.Passed?"ok":"fail",result.Summary);Record(result.Summary);
@@ -1341,7 +1343,13 @@ window.chrome.webview.postMessage("ready");
  foreach(var backup in Directory.GetFiles(temp,"Program.before-*.txt"))File.Copy(backup,Path.Combine(dest,Path.GetFileName(backup)));
  foreach(var png in Directory.GetFiles(temp,"window-*.png"))File.Copy(png,Path.Combine(dest,Path.GetFileName(png)));
  foreach(var file in new[]{"changes.txt","Program.original.txt","tests.txt","visual.txt","requirements.txt"})if(File.Exists(Path.Combine(temp,file)))File.Copy(Path.Combine(temp,file),Path.Combine(dest,file));
- work?.Mark("save","ok");return Path.Combine(dest,app+".exe");
+ work?.Mark("save","ok");
+ tell("Подготвям документация и инсталатор…");
+ try{await Package(dest,question,terminal,modules.Keys.ToArray(),result,work,ct);}
+ catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){
+    work?.Mark("package","fail",e.Message);diagnostic?.Invoke(e.Message);
+ }
+ return Path.Combine(dest,app+".exe");
  }
  if(verifyingGap){
     Record("Допълнението не премина проверките. "+Clip(build.log,800));
@@ -1525,21 +1533,23 @@ window.chrome.webview.postMessage("ready");
  async Task Run(string? search=null,string? sources=null){
  if(active!=null){Diagnostics.StopRequested();active.Cancel();return;}
  if(search==null&&input.Text.Trim()=="")return;
+ if(search==null&&!resuming&&PublishCommand(input.Text)){await PublishFromChat();return;}
  if(search==null&&!resuming&&IsUpdateCommand(input.Text)){await UpdateFromChat();return;}
  if(search==null&&!resuming&&ShowRecap())return;
  if(search==null&&!resuming&&photo==null&&recentApp!=null&&ButtonQuestion(input.Text.Trim())){AnswerButton(input.Text.Trim());return;}
  if(search==null&&!resuming&&WantsResume(input.Text)&&book?.Last?.Pending==true){await ResumeEntry();return;}
+ var newScript=search==null&&photo==null?ScriptChoice(input.Text.Trim()):null;
  bool desktop=search==null&&DesktopRequest(input.Text);
  if(desktop&&photo!=null){Inform("Премахни снимката преди управление на прозорец.");return;}
  bool testingProject=search==null&&IsTest(input.Text);
  bool followApp=(recentApp!=null||book!=null&&projectChosen)&&photo==null&&search==null&&FollowUp(input.Text);
- bool editing=search==null&&(IsEdit(input.Text)||testingProject||followApp);
+ bool editing=newScript==null&&search==null&&(IsEdit(input.Text)||testingProject||followApp);
  if(editing){
  if(photo!=null){Inform("Махни снимката преди редактиране на проект.");return;}
  if(recentApp==null&&!projectChosen&&!ChooseProject())return;
  if(!followApp&&!testingProject&&input.Text.Trim().Length<=5){status.Text="След /edit опиши желаната промяна.";return;}
  }
- var job=desktop?Job.Vision:editing||resuming?Job.Code:Classify(search??input.Text.Trim(),search!=null);
+ var job=desktop?Job.Vision:editing||resuming||newScript!=null?Job.Code:Classify(search??input.Text.Trim(),search!=null);
  if(Pick(job) is not string name){Inform(Unavailable(job));return;}
  if(job==Job.Code&&InAuto)name=ResolveAgent(AgentRole.Writer,name);
  name=SelectForLoad(name,job);
@@ -1558,6 +1568,7 @@ window.chrome.webview.postMessage("ready");
  timer.Tick+=(_,_)=>Progress();Progress();timer.Start();send.Text="Стоп";foreach(Control c in new Control[]{pilotWeb,web,strip,keysAttach,removePhoto,agent,model,folder,reset,reload})c.Enabled=false;
  try{
  if(desktop){await DriveDesktop(question,name,ct);return;}
+ if(newScript!=null){await CreateScript(question,name,newScript,ct);return;}
  if(editing&&resuming&&book?.Draft is string draft){
     if(!AskUser(Notice.Access,"Да продължа от запазения код?","Ще компилирам черновата в нова папка. Преди изпълнение ще поискам разрешение.","Компилирай",book.Title,draft))return;
     StartEntry(question,false);
@@ -1566,7 +1577,7 @@ window.chrome.webview.postMessage("ready");
     active?.CancelAfter(Timeout.InfiniteTimeSpan);
     var resultPath=await BuildProgram(book.BuildGoal,name,Directory.GetParent(book.Folder)!.FullName,ct,
         msg=>SetStage(msg,false),StreamPart,Journal,DisplayPatch,
-        code=>AskUser(Notice.Access,"Да тествам ли програмата?","EXE и поправките се стартират с твоите права. Запазвам снимки на прозореца. "+VisionNotice(),"Тествай",book.Title,code),VisualSession(live.Reviewer),draft,live,ChooseRepair);
+        code=>AskUser(Notice.Access,"Да тествам ли програмата?",live.Terminal?"Конзолната програма и поправките се стартират с твоите права. Ще проверя входа и изхода.":"EXE и поправките се стартират с твоите права. Запазвам снимки на прозореца. "+VisionNotice(),"Тествай",book.Title,code),VisualSession(live.Reviewer),draft,live,ChooseRepair);
     live.Finish("Готово");BindApp(Path.GetDirectoryName(resultPath)!,book.Goal);EndMonitor("Готово");ToggleView(false);
     var result=BuildSummary(resultPath);
     CompleteEntry(result);SaveReply(question,result,resultPath);BuiltProgram(resultPath);return;
@@ -1596,7 +1607,7 @@ window.chrome.webview.postMessage("ready");
  StartMonitor(name);
  active?.CancelAfter(Timeout.InfiniteTimeSpan);
  var path=await BuildProgram(question,name,DefaultFolder,ct,msg=>{if(IsDisposed)return;SetStage(msg,msg.StartsWith("Пиша")||msg.StartsWith("Пренаписвам"));},StreamPart,errors=>{if(!IsDisposed)Journal(errors);},DisplayPatch,
- code=>AskUser(Notice.Access,"Да тествам ли програмата?","EXE и поправките се стартират с твоите права. Запазвам снимки само на прозореца в проекта. "+VisionNotice(),"Тествай",StageName(TestKind(question)),code),VisualSession(live.Reviewer),seed,live,ChooseRepair);
+ code=>AskUser(Notice.Access,"Да тествам ли програмата?",live.Terminal?"Конзолната програма и поправките се стартират с твоите права. Ще проверя входа и изхода.":"EXE и поправките се стартират с твоите права. Запазвам снимки само на прозореца в проекта. "+VisionNotice(),"Тествай",live.Terminal?"Конзола":StageName(TestKind(question)),code),VisualSession(live.Reviewer),seed,live,ChooseRepair);
  live.Finish("Готово");
  BindApp(Path.GetDirectoryName(path)!,question);EndMonitor("Готово • MyApp.exe");ToggleView(false);
  var reportFile=Path.Combine(Path.GetDirectoryName(path)!,"tests.txt");

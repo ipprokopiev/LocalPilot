@@ -52,6 +52,12 @@ partial class Pilot {
         popup.Items.Add(new ToolStripSeparator());
         popup.Items.Add("Диагностика и логове…     F12",null,(_,_)=>ShowReport());
         popup.Items.Add("Екип от AI агенти…",null,(_,_)=>ShowAgents());
+        popup.Items.Add("Публикувай проект в GitHub…",null,(_,_)=>{
+            if(active!=null||publishing){Inform("Изчакай текущата задача да приключи.");return;}
+            if(input.TextLength!=0||photo!=null){Inform("Запази черновата си, след което напиши /publish ИмеНаПроект.");return;}
+            input.Text="/publish MyProject";input.Focus();input.Select(9,9);
+            status.Text="Избери име за ново частно хранилище. Ще прегледаш файловете преди качване.";
+        });
         popup.Items.Add("Памет за поправки…",null,(_,_)=>ShowLearning());
         popup.Items.Add(updateButton);
         popup.Items.Add(autoUpdates);

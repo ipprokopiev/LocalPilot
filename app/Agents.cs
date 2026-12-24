@@ -98,7 +98,7 @@ partial class Pilot {
         }
         async Task PrepareTeam(bool edit,bool rebuild,CancellationToken ct){
             bool components=!edit||rebuild;
-            bool design=ui.InAuto&&components&&(Complex||ui.agentSettings.Picks.ContainsKey(AgentRole.Designer));
+            bool design=!Terminal&&ui.InAuto&&components&&(Complex||ui.agentSettings.Picks.ContainsKey(AgentRole.Designer));
             if(!design){if(components)await PlanComponents(ct);return;}
             var designer=Agent(AgentRole.Designer);
             bool parallel=Complex&&ui.agentSettings.Parallel&&ParallelAgents(ui.capacity,ui.profiles.Find(p=>p.Id==Architect),ui.profiles.Find(p=>p.Id==designer));

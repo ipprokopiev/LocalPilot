@@ -260,7 +260,7 @@ partial class Pilot {
         }
         if(files.Count==0&&script==null){EndMonitor("Няма изходен код");return "Не намерих поддържани текстови файлове в избраната папка.";}
         live?.Mark("read","ok");
-        bool runTests=(IsDotNet(files)||script!=null)&&AskUser(Notice.Access,"Да стартирам ли тестовете?","Само за доверен код. Временното копие не е изолирано. Програмата и поправките се изпълняват с твоите права. Моделът получава диагностика и текст от прозореца."+(rebuild?" Запазвам снимки на прозореца в нова версия. "+VisionNotice():""),"Тествай",script==null?path:Path.Combine(path,script.File));
+        bool runTests=(IsDotNet(files)||script!=null)&&AskUser(Notice.Access,"Да стартирам ли тестовете?","Само за доверен код. Временното копие не е изолирано. Програмата и поправките се изпълняват с твоите права. Моделът получава диагностика и текст от прозореца."+(rebuild&&live?.Terminal!=true?" Запазвам снимки на прозореца в нова версия. "+VisionNotice():""),"Тествай",script==null?path:Path.Combine(path,script.File));
         if(!runTests)live?.Mark("test","skip","Без тестове");
         if(testOnly&&!runTests){EndMonitor("Отказано");return "Тестовете са отказани. Няма промени.";}
         CheckedProject? check=null;

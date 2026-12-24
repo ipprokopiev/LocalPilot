@@ -57,7 +57,7 @@ partial class Pilot{
                 tell(status);work?.Handoff(model,prefix);
                 File.AppendAllText(Path.Combine(temp,"changes.txt"),status+"\n");
                 var context=prefix.Length<=15000?prefix:prefix[..2500]+"\n// earlier code omitted\n"+prefix[^12000..];
-                messages=[new{role="system",content="Complete an unfinished .NET 10 WinForms Program.cs. Output ONLY the missing C# suffix starting on the NEXT line. The prefix is immutable. No markdown, no repeated declarations, no nested copies of loops. Finish all open scopes. Prefer concise implementation."},
+                messages=[new{role="system",content="Complete an unfinished .NET 10 "+((work?.Terminal??ConsoleGoal(task))?"console":"WinForms")+" Program.cs. Output ONLY the missing C# suffix starting on the NEXT line. The prefix is immutable. No markdown, no repeated declarations, no nested copies of loops. Finish all open scopes. Prefer concise implementation."},
                     new{role="user",content=task+"\nPrevious issue: "+reason+"\nExisting code through line "+row+":\n"+context}];
             }
             var guard=new CodeGuard();

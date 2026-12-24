@@ -28,7 +28,7 @@ partial class Pilot {
             if(!Complex)return;
             Mark("modules","active","Планирам компоненти и критерии за приемане");
             foreach(var group in Enumerable.Range(0,goals.Length).Chunk(6)){
-                var steps=await Query("Return exactly "+group.Length+" items. Design a concise WinForms implementation plan in Bulgarian. For each numbered request in the same order return an object with its exact id, component class name, and a concise observable acceptance test including expected result. Include necessary dependencies, no extra features. Do not write code.",
+                var steps=await Query("Return exactly "+group.Length+" items. Design a concise "+(Terminal?"console":"WinForms")+" implementation plan in Bulgarian. For each numbered request in the same order return an object with its exact id, component class name, and a concise observable acceptance test including expected result. Include necessary dependencies, no extra features. Do not write code.",
                     string.Join("\n",group.Select(i=>$"{i+1}. {goals[i]}")),
                     """{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"component":{"type":"string","maxLength":40},"test":{"type":"string","maxLength":130}},"required":["id","component","test"]},"maxItems":6}},"required":["items"]}""",ct,exact:group.Length);
                 if(steps?.Count!=group.Length)continue;
@@ -150,7 +150,7 @@ partial class Pilot {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
             try{
-                if(attempt<2){
+                if(!Terminal&&attempt<2){
                     var insertSchema=JsonNode.Parse("""{"type":"object","properties":{"after":{"type":"integer"},"code":{"type":"string"}},"required":["after","code"]}""");
                     var anchors=ParseProgram(code).DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax>()
                         .Where(s=>s.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax &&

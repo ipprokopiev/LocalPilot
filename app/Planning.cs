@@ -74,21 +74,29 @@ partial class Pilot {
                 return JsonNode.Parse(json)?["items"]?.AsArray();
             }catch(Exception)when(!ct.IsCancellationRequested){return null;}
         }
-        public async Task Begin(bool edit,bool rebuild,bool test,CancellationToken ct){
+        public bool Terminal{get;private set;}=ConsoleGoal(request);
+        public async Task Begin(bool edit,bool rebuild,bool test,CancellationToken ct,Script? script=null){
+            if(script!=null)Terminal=true;
+            if(rebuild&&ui.recentApp!=null)Terminal=ConsoleFolder(ui.recentApp);
             AssignTeam();
             rows.Add(new("plan",RoleLabel(AgentRole.Manager)+" · планиране","active"));
+            if(!edit||rebuild)rows.Add(new("stack",script==null?StackName(Terminal):ScriptName(script),"ok"));
             if(edit)rows.Add(new("read","Преглед на проекта"));
-            if(!edit)rows.Add(new("sdk","Проверка на .NET 10"));
+            if(!edit)rows.Add(new("sdk",script==null?"Проверка на .NET 10":"Проверка на "+script.Runtime));
             if(!test)rows.Add(new("code",edit?"Редакция на кода":"Създаване на Program.cs"));
             if(!test)Mark("code","todo",(edit?"Редакция":"Програмиране")+" · "+model);
             if(rebuild&&!test)rows.Add(new("review","Одобрение на промените"));
             if(rebuild&&!test)rows.Add(new("sdk","Проверка на .NET 10"));
-            if(!edit||rebuild&&!test)rows.Add(new("build","Компилиране на MyApp.exe"));
-            if(!edit||rebuild)rows.Add(new("visual","Снимка и визуална проверка"));
+            if(script==null&&(!edit||rebuild&&!test))rows.Add(new("build","Компилиране на MyApp.exe"));
+            if((!edit||rebuild)&&!Terminal)rows.Add(new("visual","Снимка и визуална проверка"));
             rows.Add(new("test",edit&&!rebuild?"Проверки на проекта":"Функционални тестове"));
             if(edit&&!rebuild&&!test)rows.Add(new("review","Одобрение на промените"));
             rows.Add(new("audit","Проверка и поправки · "+Reviewer));
-            if(!test)rows.Add(new("save",!edit||rebuild?"Запис на новия EXE":"Запис и резервно копие"));
+            if(!test)rows.Add(new("save",script!=null?"Запис на "+script.File:!edit||rebuild?"Запис на новия EXE":"Запис и резервно копие"));
+            if(!edit||rebuild){
+                rows.Add(new("docs","Документация"));
+                rows.Add(new("package","Инсталатор за Windows x64"));
+            }
             Show("Разделям задачата на стъпки…");
             var complaint=edit&&!test&&request.Length<110&&Regex.IsMatch(request,@"(?i)\b(няма|липсва\w*|не работи|не (?:се )?вижда\w*|забива|не стартира)\b")&&!Regex.IsMatch(request,@"(?i)\b(да няма|искам|трябва| и |без)\b");
             string clean=Regex.Replace(request,@"\s+"," ").Trim();
@@ -105,7 +113,7 @@ partial class Pilot {
                 int at=rows.FindIndex(r=>r.Id==(test?"test":"code"));
                 rows.InsertRange(at+1,goals.Select((g,i)=>new PlanRow("g"+i,g)));
             }
-            if(!test)await PrepareTeam(edit,rebuild,ct);
+            if(!test&&script==null)await PrepareTeam(edit,rebuild,ct);
             Mark("plan","ok",result==null||goals.Length==0?"План по вида на задачата":"План според задачата");
             Start(edit?"read":"sdk");
         }
