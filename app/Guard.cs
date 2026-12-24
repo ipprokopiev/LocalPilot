@@ -90,6 +90,7 @@ partial class Pilot {
                     key=JsonSerializer.Serialize(edits.Where(x=>x!=null).OrderBy(x=>x.line).Select(x=>new{x.line,value=x.replacement?.Trim()}));
             }catch(JsonException){}
             var count=seen[key]=seen.GetValueOrDefault(key)+1;
+            if(count>=2)Diagnostics.Repeat(count);
             if(count>=3)Level=Math.Max(Level,1);
         }
         public bool Reject(){

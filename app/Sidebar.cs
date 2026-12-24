@@ -50,6 +50,7 @@ partial class Pilot {
             var target=cmd;popup.Items.Add(cmd.Text,null,(_,_)=>target.PerformClick());
         }
         popup.Items.Add(new ToolStripSeparator());
+        popup.Items.Add("Диагностика и логове…     F12",null,(_,_)=>ShowReport());
         popup.Items.Add(updateButton);
         popup.Items.Add(autoUpdates);
         actions.Click+=(_,_)=>popup.Show(actions,0,actions.Height);

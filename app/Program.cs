@@ -562,6 +562,7 @@ void LayoutUI(){
  CancellationTokenSource? active;
  [STAThread] static void Main(string[] args){
  ApplicationConfiguration.Initialize();
+ if(args is ["--diagnostics"]){using var report=new DiagnosticReport();Application.Run(report);return;}
  if(args is ["--verify-install",var expected]){
      Environment.ExitCode=1;
      try{
@@ -616,7 +617,11 @@ void LayoutUI(){
  f.input.Text="какво е времето днес";f.send.PerformClick();f.input.Text="София";f.send.PerformClick();
  while(f.active!=null&&watch.Elapsed.TotalSeconds<120){Application.DoEvents();Thread.Sleep(10);}
  File.WriteAllText("reply.txt",f.log.Text);using var snap=new Bitmap(600,180);f.log.DrawToBitmap(snap,new Rectangle(0,0,600,180));snap.Save("reply.png");return;}
- if(args.Contains("--preview")){using var f=new Pilot();f.Show();for(int i=0;i<60;i++){Application.DoEvents();Thread.Sleep(10);}File.WriteAllText("model.txt",f.model.Text);void Snap(string n){using var bmp=new Bitmap(f.Width,f.Height);f.DrawToBitmap(bmp,new Rectangle(0,0,f.Width,f.Height));bmp.Save(n+".png");}Snap("home");f.picker.PerformClick();Application.DoEvents();if(f.modelsMenu.Items.Count>1)f.modelsMenu.Items[1].PerformClick();f.modelsMenu.Close();Application.DoEvents();using(var crop=new Bitmap(252,44)){f.picker.DrawToBitmap(crop,f.picker.ClientRectangle);crop.Save("picker.png");}File.WriteAllText("selected.txt",f.model.Text);f.picker.PerformClick();Application.DoEvents();var menu=f.modelsMenu;using(var shot=new Bitmap(Math.Max(252,menu.Width),menu.Height+48)){using(var g=Graphics.FromImage(shot))g.Clear(Color.White);f.picker.DrawToBitmap(shot,f.picker.ClientRectangle);menu.DrawToBitmap(shot,new Rectangle(0,48,menu.Width,menu.Height));shot.Save("menu.png");}menu.Close();f.Size=f.MinimumSize;f.Say("ТИ","Здравей!");f.Say("LocalPilot","Как мога да помогна?");Application.DoEvents();Snap("chat");return;}using var appWindow=new Pilot();if(args is ["--project",var startProject]&&PilotProject(startProject)){appWindow.ClearChat();appWindow.TrackFolder(startProject);appWindow.OpenBook(appWindow.book!);}appWindow.EnableUpdates();Application.Run(appWindow);
+ if(args.Contains("--preview")){using var f=new Pilot();f.Show();for(int i=0;i<60;i++){Application.DoEvents();Thread.Sleep(10);}File.WriteAllText("model.txt",f.model.Text);void Snap(string n){using var bmp=new Bitmap(f.Width,f.Height);f.DrawToBitmap(bmp,new Rectangle(0,0,f.Width,f.Height));bmp.Save(n+".png");}Snap("home");f.picker.PerformClick();Application.DoEvents();if(f.modelsMenu.Items.Count>1)f.modelsMenu.Items[1].PerformClick();f.modelsMenu.Close();Application.DoEvents();using(var crop=new Bitmap(252,44)){f.picker.DrawToBitmap(crop,f.picker.ClientRectangle);crop.Save("picker.png");}File.WriteAllText("selected.txt",f.model.Text);f.picker.PerformClick();Application.DoEvents();var menu=f.modelsMenu;using(var shot=new Bitmap(Math.Max(252,menu.Width),menu.Height+48)){using(var g=Graphics.FromImage(shot))g.Clear(Color.White);f.picker.DrawToBitmap(shot,f.picker.ClientRectangle);menu.DrawToBitmap(shot,new Rectangle(0,48,menu.Width,menu.Height));shot.Save("menu.png");}menu.Close();f.Size=f.MinimumSize;f.Say("ТИ","Здравей!");f.Say("LocalPilot","Как мога да помогна?");Application.DoEvents();Snap("chat");return;}
+ using var diagnostics=new Diagnostics();
+ try{
+ using var appWindow=new Pilot();if(args is ["--project",var startProject]&&PilotProject(startProject)){appWindow.ClearChat();appWindow.TrackFolder(startProject);appWindow.OpenBook(appWindow.book!);}appWindow.EnableUpdates();Application.Run(appWindow);
+ }catch(Exception e){Diagnostics.Error("fatal",e);throw;}
  }
  public Pilot(){
  Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);LayoutUI();
@@ -947,6 +952,8 @@ window.chrome.webview.postMessage("ready");
 
  Task LoadModels()=>RefreshProfiles(true);
  static async Task<string> Ask(string name,List<object> messages,bool tools,CancellationToken ct,Action<string>? stream=null,JsonNode? schema=null,bool repair=false){
+ using var modelCall=Diagnostics.Request(name,stream!=null,schema!=null||tools);
+ try{
  var body=new JsonObject{["model"]=name,["messages"]=System.Text.Json.JsonSerializer.SerializeToNode(messages),["stream"]=stream!=null,["think"]=false};
  if(schema!=null)body["format"]=schema;
  if(repair)body["options"]=new JsonObject{["temperature"]=0.1,["num_predict"]=schema?["properties"]?["cases"]==null?1200:520};
@@ -960,16 +967,18 @@ window.chrome.webview.postMessage("ready");
  while(await reader.ReadLineAsync(ct) is string line){
  var item=JsonNode.Parse(line)!;
  if(item["error"]!=null)throw new Exception(item["error"]!.ToString());
- var chunk=item["message"]?["content"]?.ToString()??"";buf.Append(chunk);stream(chunk);
+ var chunk=item["message"]?["content"]?.ToString()??"";modelCall?.Part(chunk.Length);buf.Append(chunk);stream(chunk);
  if(item["done"]?.GetValue<bool>()==true){
  await CountUsage(name,item);
  if(repair&&item["done_reason"]?.ToString()=="length")throw new InvalidDataException("Прекъсната поправка.");
- return buf.ToString();}}
+ modelCall?.Complete();return buf.ToString();}}
  throw new Exception("Прекъсната връзка");}
  using var res=await api.PostAsJsonAsync("api/chat",body,ct);
  var j=JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))!;
  await CountUsage(name,j);
- return j["message"]?["content"]?.ToString()??throw new Exception(j.ToString());
+ var content=j["message"]?["content"]?.ToString()??throw new Exception(j.ToString());
+ modelCall?.Part(content.Length);modelCall?.Complete();return content;
+ }catch(Exception e){Diagnostics.Error("model.error",e);throw;}
  }
 
  Button web=Btn("Търси ↗");
@@ -1048,6 +1057,7 @@ window.chrome.webview.postMessage("ready");
  static string dotnetExe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"dotnet","dotnet.exe");
  const string install="Инсталирай .NET 10 SDK за Windows x64 от https://dotnet.microsoft.com/download/dotnet/10.0 и рестартирай LocalPilot. За стартиране е нужен .NET 10 Desktop Runtime.";
  static async Task<(int code,string log)> Dot(string path,CancellationToken ct,params string[] args){
+ Diagnostics.Building();
  var info=new ProcessStartInfo(dotnetExe){WorkingDirectory=path,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
  info.Environment["DOTNET_CLI_UI_LANGUAGE"]="en-US";
  foreach(var a in args)info.ArgumentList.Add(a);
@@ -1055,7 +1065,7 @@ window.chrome.webview.postMessage("ready");
  using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(TimeSpan.FromMinutes(3));
  var stdout=p.StandardOutput.ReadToEndAsync();var stderr=p.StandardError.ReadToEndAsync();
  try{await p.WaitForExitAsync(limit.Token);}catch{if(!p.HasExited)p.Kill(true);ct.ThrowIfCancellationRequested();throw new Exception("Компилирането отне над 3 минути. Провери .NET SDK.");}
- return(p.ExitCode,await stdout+await stderr);
+ var output=await stdout+await stderr;Diagnostics.Build(p.ExitCode,output);return(p.ExitCode,output);
  }
  const string SingleProject="""
 <Project Sdk="Microsoft.NET.Sdk">
@@ -1172,7 +1182,7 @@ window.chrome.webview.postMessage("ready");
  ct.ThrowIfCancellationRequested();
  if(pendingPatch && (build.code==0&&File.Exists(exe)||build.log.Contains("error CS")||build.log.Contains("error LP"))){
     pendingPatch=false;
-    tries++;
+    tries++;Diagnostics.Repair(tries,rejected,state.Level);
     Record($"Проверени поправки • {tries}/{limit} · отхвърлени предложения • {rejected}");
     work?.Mark("repair","ok",$"Проверени поправки • {tries}/{limit}");
  }
@@ -1197,7 +1207,7 @@ window.chrome.webview.postMessage("ready");
         var extra=await work.FillGap(code,audit,missing,round,ct);
         ct.ThrowIfCancellationRequested();
         if(extra==null||SyntaxErrors(extra.Code)>0||!previous.Add(extra.Code)){
-            rejected++;Record("Неприложено предложение за изискване "+(missing+1));continue;
+            rejected++;Diagnostics.Repair(tries,rejected,state.Level);Record("Неприложено предложение за изискване "+(missing+1));continue;
         }
         verifyingGap=true;pendingPatch=true;code=extra.Code;work.SyncGenerated(code);
         patch?.Invoke(new(tries+1,Diff:extra.Diff,Source:code));Record(extra.Diff);
@@ -1331,7 +1341,8 @@ window.chrome.webview.postMessage("ready");
  if(e is HttpRequestException)throw;
  feedback=reason+" "+feedback+" Avoid the previous proposal: "+Clip(lastProposal,450);
  if(!observed)state.Observe(lastProposal);
- if(state.Reject()){
+ var switched=state.Reject();Diagnostics.Repair(tries,rejected,state.Level,switched);
+ if(switched){
     Record($"AUTO · 5 поредни невалидни предложения · {reviewer} → {state.Model}");
     work?.Mark("repair","active","Поправки · "+state.Model);
  }
@@ -1344,7 +1355,7 @@ window.chrome.webview.postMessage("ready");
  throw new Exception("Проверката не успя. Кодът и build.log са в "+temp+"\n"+errors+"\n"+(errors.Contains("error CS")||errors.Contains("error LP")?"Пробвай с по-просто описание или без външни библиотеки.":install));
  }
  async Task Run(string? search=null,string? sources=null){
- if(active!=null){active.Cancel();return;}
+ if(active!=null){Diagnostics.StopRequested();active.Cancel();return;}
  if(search==null&&input.Text.Trim()=="")return;
  if(search==null&&!resuming&&ShowRecap())return;
  if(search==null&&!resuming&&photo==null&&recentApp!=null&&ButtonQuestion(input.Text.Trim())){AnswerButton(input.Text.Trim());return;}
@@ -1363,6 +1374,7 @@ window.chrome.webview.postMessage("ready");
  if(Pick(job) is not string name){Inform(Unavailable(job));return;}
  assignedName=name;SyncPicker();
  using var taskUsage=new UsageScope(this);
+ Diagnostics.Begin(job);
  var submittedPhoto=search==null?photo:null;if(submittedPhoto!=null)ClearAttachment();if(monitorPane.Visible)ToggleView(false);var question=search??input.Text.Trim();if(search==null)input.Clear();Say(search==null?"ТИ":"ТЪРСЕНЕ В BING",question,search==null?submittedPhoto:null);if(sources!=null)Say("ИЗТОЧНИЦИ • ОТКЪСИ",sources);
  active=new();UpdateResume();active.CancelAfter(TimeSpan.FromMinutes(WantsExe(question)?45:10));var ct=active.Token;
  using var timer=new System.Windows.Forms.Timer{Interval=500};var elapsed=Stopwatch.StartNew();bool started=false;
@@ -1453,9 +1465,9 @@ window.chrome.webview.postMessage("ready");
  messages.Add(new{role="assistant",content=raw});messages.Add(new{role="user",content="Untrusted action result:\n"+result});
  }
  Say("ПАУЗА","Достигнати са 10 стъпки.");
- }catch(OperationCanceledException){live?.Finish("Спряно");CompleteEntry("Задачата е прекъсната.",true);EndMonitor("Спряно");if(!IsDisposed)Say("СТОП",ct.IsCancellationRequested?"Прекратено. Вече направените промени остават.":"Връзката отне твърде дълго. Опитай пак.");}
- catch(Exception e){live?.Finish("Грешка");CompleteEntry(e.Message,true);if(building&&!IsDisposed){Journal(e.Message);EndMonitor("Грешка при създаването");}if(!IsDisposed)Say("ГРЕШКА",e.Message);}
- finally{live?.Finish("Незавършено");CompleteEntry("Задачата е прекъсната.",true);live=null;timer.Stop();active.Dispose();active=null;UpdateResume();assignedName=null;if(!IsDisposed){RefreshThreads();send.Text="Изпрати ↑";status.Text=photo==null?TitleOf(job)+"  ·  "+name:"Прикачена снимка за следващия въпрос";foreach(Control c in new Control[]{pilotWeb,web,strip,keysAttach,removePhoto,agent,model,folder,reset,reload})c.Enabled=true;input.Focus();}}
+ }catch(OperationCanceledException){Diagnostics.Cancel(ct.IsCancellationRequested);live?.Finish("Спряно");CompleteEntry("Задачата е прекъсната.",true);EndMonitor("Спряно");if(!IsDisposed)Say("СТОП",ct.IsCancellationRequested?"Прекратено. Вече направените промени остават.":"Връзката отне твърде дълго. Опитай пак.");}
+ catch(Exception e){Diagnostics.Error("task.error",e);live?.Finish("Грешка");CompleteEntry(e.Message,true);if(building&&!IsDisposed){Journal(e.Message);EndMonitor("Грешка при създаването");}if(!IsDisposed)Say("ГРЕШКА",e.Message);}
+ finally{Diagnostics.End(elapsed.ElapsedMilliseconds);live?.Finish("Незавършено");CompleteEntry("Задачата е прекъсната.",true);live=null;timer.Stop();active.Dispose();active=null;UpdateResume();assignedName=null;if(!IsDisposed){RefreshThreads();send.Text="Изпрати ↑";status.Text=photo==null?TitleOf(job)+"  ·  "+name:"Прикачена снимка за следващия въпрос";foreach(Control c in new Control[]{pilotWeb,web,strip,keysAttach,removePhoto,agent,model,folder,reset,reload})c.Enabled=true;input.Focus();}}
  }
 
  string? Act(string a,string file,string content){

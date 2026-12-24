@@ -116,6 +116,7 @@ partial class Pilot {
             return new(evidence,anchors,complete);
         }
         public string Report(Review review,Dictionary<string,string> files){
+            Diagnostics.Review(review.Score,goals.Length,review.Complete);
             var summary=$"AI преглед на кода · {review.Score}/{goals.Length} потвърдени изисквания";
             if(!review.Complete)summary+=" · непълен преглед";
             Mark("audit",review.Score==goals.Length&&review.Complete?"ok":"unknown",summary);

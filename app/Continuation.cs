@@ -77,6 +77,7 @@ partial class Pilot{
                 }
                 return joined;
             }catch(InvalidDataException ex)when(guard.Cut>=0||i>0){
+                Diagnostics.Loop(guard.Cut,i+1<writers.Length);
                 reason=ex.Message;
                 File.WriteAllText(Path.Combine(temp,$"Program.partial-{i+1}.txt"),guard.Partial);
                 if(guard.Cut>=0){

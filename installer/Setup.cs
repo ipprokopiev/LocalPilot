@@ -65,10 +65,12 @@ class Setup : Form {
  }
  static void link(Environment.SpecialFolder folder){
  string path=Environment.GetFolderPath(folder)+@"\LocalPilot.lnk";
- shortcut(path);}
- static void shortcut(string path){
+ shortcut(path);
+ if(folder==Environment.SpecialFolder.Programs)
+ shortcut(Path.Combine(Environment.GetFolderPath(folder),"LocalPilot Диагностика.lnk"),"--diagnostics");}
+ static void shortcut(string path,string arguments=""){
  dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
- dynamic l=shell.CreateShortcut(path);l.TargetPath=target+@"\LocalPilot.exe";l.WorkingDirectory=target;l.Save();}
+ dynamic l=shell.CreateShortcut(path);l.TargetPath=target+@"\LocalPilot.exe";l.Arguments=arguments;l.WorkingDirectory=target;l.Save();}
  static void verifyLaunch(string folder,string version){
  var start=new ProcessStartInfo(Path.Combine(folder,"LocalPilot.exe"),"--verify-install "+version){
  WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true};
@@ -218,6 +220,9 @@ class Setup : Form {
  if(args.Length==2&&args[0]=="--verify"){
  try{string dir=Path.GetFullPath(args[1]);if(Directory.Exists(dir))return 2;
  root=dir+".stage";target=dir;deploy();shortcut(dir+".lnk");if(!File.Exists(dir+".lnk"))return 5;
+ shortcut(dir+"-diagnostics.lnk","--diagnostics");
+ dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+ if(shell.CreateShortcut(dir+"-diagnostics.lnk").Arguments!="--diagnostics")return 6;
  using(var form=new Setup())using(var bmp=new Bitmap(form.Width,form.Height)){form.Opacity=0;form.ShowInTaskbar=false;form.Show();Application.DoEvents();while(form.busy){Application.DoEvents();System.Threading.Thread.Sleep(20);}if(!form.start.Enabled)return 7;form.DrawToBitmap(bmp,new Rectangle(Point.Empty,form.Size));form.Close();bmp.Save(dir+".png");}
  File.WriteAllText(dir+".txt",string.Join(",",scan())+" "+sdkFile()["url"]);if(ollama()!=null)verify(ollama(),"Ollama Inc.");verify(dotnet,"Microsoft Corporation");try{verify(dotnet,"Ollama Inc.");return 3;}catch(Exception ex){if(!ex.Message.EndsWith(" 1"))throw;}return 0;}
  catch(Exception e){Console.Error.WriteLine(e);return 1;}}

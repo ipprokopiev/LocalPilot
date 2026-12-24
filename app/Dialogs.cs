@@ -171,7 +171,8 @@ partial class Pilot {
     }
     bool AskUser(Notice kind,string title,string description,string action,string value="",string? preview=null){
         using var d=DialogView(kind,title,description,action,value,preview);
-        return d.ShowDialog(this)==DialogResult.OK;
+        Diagnostics.Wait(true);
+        try{return d.ShowDialog(this)==DialogResult.OK;}finally{Diagnostics.Wait(false);}
     }
     void Inform(string message,bool error=false)=>AskUser(error?Notice.Error:Notice.Info,error?"Действието не успя":"LocalPilot",message,"Разбрах");
     void BuiltProgram(string path){

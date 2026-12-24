@@ -124,6 +124,7 @@ partial class Pilot
             Text=title+" · "+version+" ще се инсталира при затваряне";
             if(manual)MessageBox.Show(this,"Изтеглих "+version+". Затвори LocalPilot, за да се инсталира.");
         }catch(Exception e){
+            Diagnostics.Error("updates.error",e);
             updateButton.ToolTipText=e.Message;
             if(manual&&!IsDisposed)MessageBox.Show(this,e.Message,"Неуспешна проверка");
         }finally{

@@ -37,6 +37,7 @@ partial class Pilot {
         }
         public void Mark(string id,string state,string? label=null){
             if(Final!=null)return;
+            Diagnostics.Phase(id,state);
             int i=rows.FindIndex(r=>r.Id==id);
             if(i<0){if(label==null)return;int pos=rows.FindIndex(r=>r.Id=="save");rows.Insert(pos<0?rows.Count:pos,new(id,label,state));}
             else rows[i]=new(id,label??rows[i].Label,state);
