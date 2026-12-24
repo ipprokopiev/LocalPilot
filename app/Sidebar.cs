@@ -49,7 +49,10 @@ partial class Pilot {
         foreach(var cmd in new[]{folder,make,edit,check,surf,settingsKey,keys[2],keys[3],keys[4],keys[5],keys[6]}){
             var target=cmd;popup.Items.Add(cmd.Text,null,(_,_)=>target.PerformClick());
         }
-        popup.Items.Add(updateButton);actions.Click+=(_,_)=>popup.Show(actions,0,actions.Height);
+        popup.Items.Add(new ToolStripSeparator());
+        popup.Items.Add(updateButton);
+        popup.Items.Add(autoUpdates);
+        actions.Click+=(_,_)=>popup.Show(actions,0,actions.Height);
         tips.SetToolTip(actions,"Избери проект, програмиране, браузър, настройки и експорт");
         void Pair(Button first,Button second,int width){
             var row=new Panel{Size=new Size(264,40),Margin=new Padding(0,0,0,3)};

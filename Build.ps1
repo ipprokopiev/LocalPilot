@@ -12,7 +12,7 @@ $fx="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
 $compiler="C:\Program Files\dotnet\sdk\$(dotnet --version)\Roslyn\bincore\csc.dll"
 $refs='mscorlib','System','System.Drawing','System.Windows.Forms','System.Core','System.Net.Http','System.IO.Compression','System.IO.Compression.FileSystem','System.Web.Extensions','Microsoft.CSharp' | ForEach-Object { "/r:$fx\$_.dll" }
 foreach($name in 'Setup.cs','Setup.manifest'){
- (Get-Content "installer/$name" -Raw).Replace('9.2.0',$version) | Set-Content "$dir/$name" -Encoding utf8
+ (Get-Content "installer/$name" -Raw).Replace('__VERSION__',$version) | Set-Content "$dir/$name" -Encoding utf8
 }
 $exe="$dir/LocalPilotSetup.exe"
 dotnet $compiler /noconfig /nostdlib /target:winexe /platform:x64 "/win32manifest:$dir/Setup.manifest" /win32icon:app/Pilot.ico "/resource:$dir/app.zip,payload" "/out:$exe" @refs "$dir/Setup.cs"

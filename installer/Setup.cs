@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 using System.Security.Cryptography;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("9.2.0.0")]
+[assembly: AssemblyVersion("__VERSION__.0")]
 [assembly: AssemblyTitle("LocalPilot Setup")]
 class Setup : Form {
  static string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -69,17 +69,25 @@ class Setup : Form {
  static void shortcut(string path){
  dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
  dynamic l=shell.CreateShortcut(path);l.TargetPath=target+@"\LocalPilot.exe";l.WorkingDirectory=target;l.Save();}
+ static void verifyLaunch(string folder,string version){
+ var start=new ProcessStartInfo(Path.Combine(folder,"LocalPilot.exe"),"--verify-install "+version){
+ WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true};
+ using(var test=Process.Start(start)){
+ if(!test.WaitForExit(45000)){test.Kill();test.WaitForExit();throw new TimeoutException("Проверката на новата версия отне твърде дълго.");}
+ if(test.ExitCode!=0)throw new InvalidDataException("Новата версия не премина проверката за стартиране. Провери WebView2. Файловете на текущата инсталация са запазени.");
+ }}
  static void deploy(){
  Directory.CreateDirectory(root);
  string stage=root+@"\"+Guid.NewGuid().ToString("N");
  try{
  extract(stage);
+ verifyLaunch(stage,"__VERSION__");
  string backup=stage+".old";
  if(Directory.Exists(target)){
  if(!File.Exists(target+@"\.lp-installed"))throw new Exception("Папката вече съдържа други файлове. Провери "+target);
  if(Process.GetProcessesByName("LocalPilot").Length>0)throw new Exception("Затвори LocalPilot и опитай отново.");
  Directory.Move(target,backup);}
- try{File.WriteAllText(stage+@"\.lp-installed","9.2.0");Directory.Move(stage,target);}
+ try{File.WriteAllText(stage+@"\.lp-installed","__VERSION__");Directory.Move(stage,target);}
  catch{if(Directory.Exists(backup))Directory.Move(backup,target);throw;}
  if(Directory.Exists(backup)){
  foreach(string file in Directory.GetFiles(target,"*",SearchOption.AllDirectories)){
@@ -102,7 +110,7 @@ class Setup : Form {
  Text="Инсталиране на LocalPilot";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);BackColor=Color.White;ForeColor=Color.FromArgb(29,38,62);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(572,498);
  add(new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.CenterImage},22,22,44,44);
  add(new Label{Text="LocalPilot",Font=new Font("Segoe UI Semibold",21)},76,20,242,48);
- add(new Label{Text="9.2.0    ·    Windows x64",ForeColor=Color.SlateGray,TextAlign=ContentAlignment.MiddleRight},320,23,220,40);
+ add(new Label{Text="__VERSION__    ·    Windows x64",ForeColor=Color.SlateGray,TextAlign=ContentAlignment.MiddleRight},320,23,220,40);
  add(new Label{Text="Ще се изтеглят само липсващите избрани компоненти."},30,83,520,30);
  for(int i=0;i<5;i++){
  checks[i]=add(new CheckBox{Enabled=false,Text=names[i],Checked=i!=3},32,119+i*36,318,32);
@@ -181,7 +189,7 @@ class Setup : Form {
  if(!installNow){checks[i].Checked=!have[i]&&i!=3;checks[i].Enabled=i>=2&&!have[i];}
  }
  if(installNow){
- report("Инсталирам LocalPilot 9.2.0…");
+ report("Инсталирам LocalPilot __VERSION__…");
  await Task.Run(()=>deploy());link(Environment.SpecialFolder.Programs);if(desktop.Checked)link(Environment.SpecialFolder.DesktopDirectory);
  done=true;start.Text="Отвори LocalPilot";report(reboot?"Инсталацията завърши. Рестартирай Windows преди първото стартиране.":"Готово! Ще намериш LocalPilot и в менюто „Старт“.",100);
  }else report("Инсталация за текущия потребител. За .NET и Git Windows може да поиска администраторски права.",0);
@@ -201,7 +209,7 @@ class Setup : Form {
  if(parent.ProcessName!="LocalPilot"||!parent.WaitForExit(90000))return 4;}}
  catch(ArgumentException){}
  string marker=Path.Combine(target,".lp-installed");
- if(File.Exists(marker)&&Version.Parse(File.ReadAllText(marker))>=Version.Parse("9.2.0"))return 0;
+ if(File.Exists(marker)&&Version.Parse(File.ReadAllText(marker))>=Version.Parse("__VERSION__"))return 0;
  deploy();
  link(Environment.SpecialFolder.Programs);
  return 0;
@@ -215,5 +223,3 @@ class Setup : Form {
  catch(Exception e){Console.Error.WriteLine(e);return 1;}}
  Application.Run(new Setup());return 0;}
 }
-
-

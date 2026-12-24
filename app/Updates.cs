@@ -10,6 +10,8 @@ partial class Pilot
     static readonly HttpClient ReleaseClient = new() { Timeout = TimeSpan.FromMinutes(15) };
     readonly System.Windows.Forms.Timer releaseTimer = new() { Interval = 6 * 3600000 };
     readonly ToolStripMenuItem updateButton = new("Обновяване");
+    readonly ToolStripMenuItem autoUpdates = new("Автоматични проверки") { CheckOnClick=true };
+    static string ManualOnly => Path.Combine(UpdateCache,"manual-only");
     bool checkingRelease;
     (string path, string hash, Version version)? pendingRelease;
 
@@ -34,10 +36,22 @@ partial class Pilot
 
     void EnableUpdates()
     {
+        autoUpdates.Checked=!File.Exists(ManualOnly);
+        autoUpdates.Click+=(_,_)=>{
+            try{
+                Directory.CreateDirectory(UpdateCache);
+                if(autoUpdates.Checked) File.Delete(ManualOnly);
+                else File.WriteAllText(ManualOnly,"1");
+                releaseTimer.Enabled=autoUpdates.Checked;
+            }catch(Exception e){
+                autoUpdates.Checked=!autoUpdates.Checked;
+                MessageBox.Show(this,e.Message,"Настройката не беше запазена");
+            }
+        };
         updateButton.Click += async (_,_) => await CheckRelease(true);
         releaseTimer.Tick += async (_,_) => await CheckRelease(false);
         Shown += async (_,_) => {
-            releaseTimer.Start();
+            releaseTimer.Enabled=autoUpdates.Checked;
             await Task.Delay(5000);
             if(!IsDisposed) await CheckRelease(false);
         };
@@ -55,7 +69,7 @@ partial class Pilot
 
     async Task CheckRelease(bool manual)
     {
-        if(checkingRelease)return;
+        if(checkingRelease || (!manual && !autoUpdates.Checked))return;
         if(pendingRelease!=null){
             if(manual && active==null){ if(MessageBox.Show(this,"Да затворя LocalPilot и да инсталирам новата версия?","Обновяване",MessageBoxButtons.YesNo)==DialogResult.Yes && active==null) Close(); }
             else if(manual)MessageBox.Show(this,"Версията ще се инсталира след затваряне на LocalPilot.");
@@ -63,6 +77,8 @@ partial class Pilot
         }
         checkingRelease=true;
         updateButton.Enabled=false;
+        autoUpdates.Enabled=false;
+        string title=Text;
         string? temp=null;
         try {
             updateButton.Text="Проверявам…";
@@ -83,6 +99,8 @@ partial class Pilot
                 using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(20));
                 using var resp=await ReleaseClient.GetAsync(ReleaseBase+"download/v"+version+"/LocalPilotSetup.exe",HttpCompletionOption.ResponseHeadersRead,timeout.Token);
                 resp.EnsureSuccessStatusCode();
+                long total=resp.Content.Headers.ContentLength??0;
+                long last=-1;
                 await using(var dst=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,81920,true)){
                     using var src=await resp.Content.ReadAsStreamAsync(timeout.Token);
                     var buffer=new byte[131072];
@@ -90,6 +108,12 @@ partial class Pilot
                     while((count=await src.ReadAsync(buffer,timeout.Token))>0){
                         if(dst.Length+count>512L*1024*1024)throw new InvalidDataException("Прекалено голям пакет.");
                         await dst.WriteAsync(buffer.AsMemory(0,count),timeout.Token);
+                        long progress=total>0 ? dst.Length*100/total : dst.Length/1048576;
+                        if(progress!=last){
+                            last=progress;
+                            updateButton.Text=$"Свалям {version} · {progress}"+(total>0?"%":" MB");
+                            Text=title+" · "+updateButton.Text;
+                        }
                     }
                 }
                 using(var f=File.OpenRead(temp))
@@ -97,7 +121,7 @@ partial class Pilot
                 File.Move(temp,file,true);
             }
             pendingRelease=(file,hash,version);
-            Text+=" · "+version+" ще се инсталира при затваряне";
+            Text=title+" · "+version+" ще се инсталира при затваряне";
             if(manual)MessageBox.Show(this,"Изтеглих "+version+". Затвори LocalPilot, за да се инсталира.");
         }catch(Exception e){
             updateButton.ToolTipText=e.Message;
@@ -106,6 +130,8 @@ partial class Pilot
             try{if(temp!=null)File.Delete(temp);}catch(IOException){}
             checkingRelease=false;
             if(!IsDisposed){
+                if(pendingRelease==null)Text=title;
+                autoUpdates.Enabled=true;
                 updateButton.Enabled=true;
                 updateButton.Text=pendingRelease==null?"Обновяване":"Инсталирай "+pendingRelease.Value.version;
             }

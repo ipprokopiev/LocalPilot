@@ -562,6 +562,20 @@ void LayoutUI(){
  CancellationTokenSource? active;
  [STAThread] static void Main(string[] args){
  ApplicationConfiguration.Initialize();
+ if(args is ["--verify-install",var expected]){
+     Environment.ExitCode=1;
+     try{
+         if(InstalledVersion.ToString(3)!=expected)return;
+         using var window=new Form();
+         using var icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+         using var key=typeof(Pilot).Assembly.GetManifestResourceStream("update.pub");
+         if(window.Handle==IntPtr.Zero || icon==null || key==null || key.Length<1)return;
+         if(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("class Test {}").GetDiagnostics().Any())return;
+         if(string.IsNullOrEmpty(Microsoft.Web.WebView2.Core.CoreWebView2Environment.GetAvailableBrowserVersionString()))return;
+         Environment.ExitCode=0;
+     }catch(Exception e){Console.Error.WriteLine(e.Message);}
+     return;
+ }
  if(args.Contains("--webtest")){try{var hits=Task.Run(()=>Search("София България",default)).GetAwaiter().GetResult();File.WriteAllLines("search.txt",hits.Select(h=>h.ToString()));}catch(Exception e){File.WriteAllText("search.txt",e.Message);}return;}
  if(args.Contains("--test")){Task.Run(Test).GetAwaiter().GetResult();return;}
  if(args.Contains("--buildcheck")){
