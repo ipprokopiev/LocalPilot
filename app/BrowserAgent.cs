@@ -161,11 +161,13 @@ partial class Pilot {
             for(int j=0;j<160&&view?.CoreWebView2==null;j++)await Task.Delay(100,ct);
             var core=view?.CoreWebView2??throw new Exception("Браузърът не е готов.");
             if(CartRequest(request)){
+                live=new(this,modelName,request);
+                live.Shopping();
                 string receipt;
                 try{receipt=await Shop(core,request,ct);}
                 catch(OperationCanceledException){throw;}
                 catch(Exception e){receipt="Спрях преди добавянето. "+e.Message;}
-                if(IsDisposed)return;Say("LocalPilot",receipt);history.Add(new("user",original));history.Add(new("assistant",receipt));Persist();return;
+                if(IsDisposed)return;live.Finish("Незавършено");Say("LocalPilot",receipt);history.Add(new("user",original));history.Add(new("assistant",receipt,live.Final));Persist();return;
             }
             var steps=await PlanWeb(request==""?"помощ":request,modelName,ct);
             if(steps.Count>0&&steps[0].Action!="help"){live=new(this,modelName,request);live.Web(steps);}

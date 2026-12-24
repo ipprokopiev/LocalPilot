@@ -117,6 +117,11 @@ partial class Pilot {
             Mark("plan","ok",result==null||goals.Length==0?"План по вида на задачата":"План според задачата");
             Start(edit?"read":"sdk");
         }
+        public void Shopping(){
+            string[] labels=["Търсене в магазина","Проверка на цената и количеството","Преглед на кошницата","Потвърждение от теб","Добавяне и сверяване на броя"];
+            foreach(var label in labels)rows.Add(new("shop"+(rows.Count+1),label));
+            Show("Работя в магазина…");
+        }
         public void Web(List<WebStep> steps){
             foreach(var s in steps){
                 string title=s.Action switch{

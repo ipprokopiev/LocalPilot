@@ -5,6 +5,7 @@ partial class Pilot {
         SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.White,AccessibleName="Прикачена снимка"};
 
     void ClearAttachment(){
+        ClearDocuments();
         photo=null;
         var old=thumbnail.Image;thumbnail.Image=null;old?.Dispose();
         thumbnail.Visible=false;removePhoto.Visible=false;
@@ -30,6 +31,9 @@ partial class Pilot {
         try{
             var data=read();
             if(data==null)return;
+            if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] docs&&docs.Any(IsDocument)){
+                e.SuppressKeyPress=true;AttachFiles(docs);return;
+            }
             if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] files&&
                files.Length>0&&Path.GetExtension(files[0]).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg"){
                 e.SuppressKeyPress=true;

@@ -488,6 +488,7 @@ void LayoutUI(){
  
  watchCode.VisibleChanged+=(_,_)=>ShowWebKey();status.TextChanged+=(_,_)=>ShowWebKey();
  bar.Controls.AddRange([keys[0],keys[1],pilotWeb,watchCode,send]);box.Controls.AddRange([input,thumbnail,bar]);
+ InitDocuments(box);
  thumbnail.VisibleChanged+=(_,_)=>ShowWebKey();
  thumbnail.Disposed+=(_,_)=>thumbnail.Image?.Dispose();
  status.Font=F(13);status.ForeColor=muted;status.TextAlign=ContentAlignment.MiddleCenter;
@@ -509,7 +510,7 @@ void LayoutUI(){
  send.Width=narrow?100:118;keys[0].Width=narrow?87:122;keys[0].Text=narrow?"＋ Файл":"＋  Прикачи";keys[1].Left=narrow?90:130;keys[1].Width=narrow?94:145;keys[1].Text=narrow?"Махни":"Махни снимката";
  }
  main.SizeChanged+=(_,_)=>Compact();Compact();
- tips.SetToolTip(input,"Ctrl+V поставя снимка или текст • Enter изпраща • Shift + Enter за нов ред • ↑ и ↓ за предишни съобщения");
+ tips.SetToolTip(input,"Ctrl+V поставя документи, снимка или текст • Enter изпраща • Shift + Enter за нов ред • ↑ и ↓ за предишни съобщения");
  }
  string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"LocalPilot");
  
@@ -525,14 +526,9 @@ void LayoutUI(){
  void Add(string title,Action fn){var b=Btn(title);strip.Controls.Add(b);b.Click+=(_,_)=>{try{fn();}catch(Exception e){Inform(e.Message,true);}};}
  strip.Controls.Add(save);
  Add("+ Файл",()=>{
- using var f=new OpenFileDialog{Filter="Текст, код или снимка|*.txt;*.md;*.csv;*.json;*.cs;*.js;*.ts;*.py;*.html;*.css;*.xml;*.jpg;*.jpeg;*.png"};
+ using var f=new OpenFileDialog{Multiselect=true,Filter="Документи, код и снимки|"+DocumentPatterns+";*.cs;*.js;*.ts;*.py;*.html;*.css;*.jpg;*.jpeg;*.png|Документи|"+DocumentPatterns+"|Снимки|*.jpg;*.jpeg;*.png"};
  if(f.ShowDialog()!=DialogResult.OK)return;
- if(new FileInfo(f.FileName).Length>8000000)throw new Exception("До 8 MB.");
- if(new[]{".jpg",".jpeg",".png"}.Contains(Path.GetExtension(f.FileName).ToLowerInvariant())){
- AttachPicture(File.ReadAllBytes(f.FileName),f.SafeFileName);
- }else{
- if(new FileInfo(f.FileName).Length>40000)throw new Exception("До 40 KB текст.");
- input.AppendText("\r\n--- "+f.SafeFileName+"\r\n"+File.ReadAllText(f.FileName)+"\r\n");}
+ AttachFiles(f.FileNames);
  });
  Add("Без снимка",()=>{ClearAttachment();status.Text=dir;input.Focus();});
  Add("История",()=>{
@@ -565,6 +561,7 @@ void LayoutUI(){
  List<Turn> history=new();
  CancellationTokenSource? active;
  [STAThread] static void Main(string[] args){
+ if(args is ["--document-read",var ext]){DocumentWorker(ext);return;}
  ApplicationConfiguration.Initialize();
  if(args is ["--diagnostics"]){using var report=new DiagnosticReport();Application.Run(report);return;}
  if(args is ["--verify-install",var expected]){
@@ -686,7 +683,7 @@ void LayoutUI(){
     if(draft)EndRecall();
     return true;
  }
- void ResetFeed(){sentMessages.Clear();EndRecall();buildActions.Clear();log.Clear();queued.Clear();Post(new{kind="clear"});}
+ void ResetFeed(){ClearDocuments();sentMessages.Clear();EndRecall();buildActions.Clear();log.Clear();queued.Clear();Post(new{kind="clear"});}
  async Task BuildFeed(){
  try{
  chat.CreationProperties=new(){UserDataFolder=Path.Combine(root,"ChatView")};
@@ -1532,6 +1529,10 @@ window.chrome.webview.postMessage("ready");
  }
  async Task Run(string? search=null,string? sources=null){
  if(active!=null){Diagnostics.StopRequested();active.Cancel();return;}
+ if(search==null&&documents.Count!=0){
+    if(resuming){Inform("Махни документите преди продължаване на задачата.");return;}
+    await RunDocuments();return;
+ }
  if(search==null&&input.Text.Trim()=="")return;
  if(search==null&&!resuming&&PublishCommand(input.Text)){await PublishFromChat();return;}
  if(search==null&&!resuming&&IsUpdateCommand(input.Text)){await UpdateFromChat();return;}

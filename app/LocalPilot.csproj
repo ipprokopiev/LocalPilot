@@ -3,7 +3,7 @@
   <PropertyGroup>
     <ApplicationIcon>Pilot.ico</ApplicationIcon><OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>10.0.0</Version><Nullable>enable</Nullable>
+    <Version>10.2.1</Version><Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
@@ -15,6 +15,9 @@
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" Private="true" />
     <EmbeddedResource Include="update.pub" LogicalName="update.pub" /><EmbeddedResource Include="icons/*.png" LogicalName="Brand.%(Filename).png" />
     <None Update="LobeIcons-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Document-Licenses.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
   </ItemGroup>
 

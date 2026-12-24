@@ -16,7 +16,7 @@ const matches=(actual,query)=>{
  const words=norm(actual).split(' ');
  return norm(query).length>0&&norm(query).split(' ').every(t=>words.includes(t));
 };
-const unsafe=/checkout|check-out|payment|place.order|buy.now|add.to.cart|remove.item|delete|logout|плащане|поръчка|купи сега|премахни|изтрий|плати|завърши|buy now|order now/i;
+const unsafe=/checkout|check-out|payment|place.order|buy.now|add.to.cart|wc-ajax|remove|unsubscribe|delete|logout|плащане|поръчка|купи сега|премахни|изтрий|плати|завърши|buy now|order now/i;
 function link(a){
  if(!a?.href||a.hasAttribute('download'))return '';
  try {
@@ -37,6 +37,7 @@ function focus(e){
  e.animate([{outline:'4px solid #1973ff',outlineOffset:'4px'},{outline:'3px solid #1973ff',outlineOffset:'4px'}],{duration:5000});
 }
 function err(error){return {error};}
+""" + CatalogCode + """
 if(args.op==='current'){
  if(!title||title.length>300||!controls.some(b=>add.test(label(b))))return err('Отвори страницата на конкретния продукт и повтори командата.');
  return {title};
@@ -58,6 +59,8 @@ if(args.op==='find'){
   const a=anchors.find(a=>a.href===pick.url);if(a)focus(a);return pick;
  }
  if(choices.length)return {multiple:choices.slice(0,6).map(x=>x.name)};
+ }
+if(args.op==='find'||args.op==='search'){
  const search=all('input[type=search],input[name=s],input[name=q],input[name=search],input[role=searchbox]').find(e=>e.form);
  if(search&&search.name&&!/action|checkout|remove|delete|add[-_]to[-_]cart/i.test(search.name)&&search.form.method.toLowerCase()==='get'){
   const f=search.form;const url=new URL(f.action||location.href,location.href);
@@ -106,6 +109,7 @@ if(args.op==='drawer'){
  openDrawer.click();return {ok:true};
 }
 if(!matches(title,args.query))return err("Името на отворения продукт не съвпада с описанието.");
+if(args.compare&&all('.summary .out-of-stock,.product-info .sold-out,main .stock.out-of-stock').some(e=>!e.closest('.related,.products')))return {unavailable:true};
 const buttons=controls.filter(b=>add.test(label(b))&&!unsafe.test(label(b))&&!b.closest('.related,.upsells,.cross-sells,.product-grid-item,.product-card,.products,.recommendations,[data-recommendations],footer'));
 const primary=buttons.filter(b=>b.matches('.single_add_to_cart_button,[name=add],#button-cart,[data-add-to-cart]')||b.closest('form.cart,.product-form,.product-info,.product__info-container'));
 const eligible=primary.length?primary:buttons;
@@ -124,14 +128,15 @@ function fields(selector){
 const qty=fields('input[name=quantity],input.qty,input[name=qty],input[type=number][id*=quantity],select[name=quantity],select[name=qty],input[name*=quantity],input[role=spinbutton],input[id=quantity],input[aria-label*="quantity" i],input[aria-label*="количество" i]');
 if(qty.length>1||(!qty.length&&args.amount!==1))return err("Магазинът не показва еднозначно поле за това количество.");
 const q=qty[0];
+if(args.compare&&q&&((q.max&&+q.max<args.amount)||(q.tagName==='SELECT'&&![...q.options].some(o=>!o.disabled&&+o.value===args.amount))))return {unavailable:true};
 if(q&&((q.max&&+q.max<args.amount)||(q.min&&+q.min>args.amount)||q.disabled||q.readOnly&&+q.value!==args.amount))return err("Избраното количество не е разрешено от магазина.");
 if(q?.tagName==='SELECT'&&![...q.options].some(o=>!o.disabled&&+o.value===args.amount))return err("Този брой липсва в списъка с количества.");
 const variants=fields('select,input[type=radio]:checked,input[type=checkbox]:checked').filter(e=>e!==q);
 if(variants.some(e=>!e.value))return err("Избери вариант на продукта преди добавяне.");
 const variant=variants.map(e=>e.tagName==='SELECT'?text(e.selectedOptions[0]):text(e.labels?.[0])||e.value).join(', ');
 const priceBox=all('.summary .price,.product-info .price,.product__info-container .price,main [itemprop=price],.product-price,.product__price,.price').find(e=>!e.closest('header,footer,.related,.products,.upsells,.cart-widget,.product-card,.product-grid-item,del'));
-const price=text(priceBox?.querySelector('ins')||priceBox).slice(0,100);
-const product={name:title,price,variant,url:location.href,cart:cart?.href||'',drawer:!!openDrawer,id:button.value||button.dataset.productId||'',label:label(button)};
+const price=salePrice(priceBox);
+const product={name:title,price,variant,max:q?.max||'',url:location.href,cart:cart?.href||'',drawer:!!openDrawer,id:button.value||button.dataset.productId||'',label:label(button)};
 if(title.length>300||variant.length>180||product.label.length>260)return err("Данните за продукта не са достатъчно ясни.");
 if(args.op==='inspect'){focus(button);return product;}
 if(!Object.keys(product).every(key=>product[key]===args.expected[key]))return err("Продуктът, цената или вариантът се промениха. Няма да натискам бутона.");
@@ -153,7 +158,7 @@ return {};
 """;
     static readonly Regex CartVerb=new(@"^(?:(?:моля[,\s]+|можеш ли да\s+|искам да\s+|please\s+))*(?:добави(?:ш|те)?|сложи(?:ш|те)?|постави(?:ш|те)?|прибави(?:ш|те)?|add|put)\s+",RegexOptions.IgnoreCase);
     static readonly Regex BasketWords=new(@"\b(?:(?:във моята|в моята|в(?:ъв)?|към|to (?:the |my )?|in (?:the |my )?)\s*)?(?:кошница(?:та)?|количка(?:та)?|cart|basket)\b",RegexOptions.IgnoreCase);
-    static bool CartRequest(string input)=>CartVerb.IsMatch(input)&&BasketWords.IsMatch(input);
+    static bool CartRequest(string input)=>CartVerb.IsMatch(StoreCommand(input).body)&&BasketWords.IsMatch(input);
     static (string product,int count) OrderTerms(string input){
         var s=Regex.Replace(CartVerb.Replace(input,"").Trim(),@"(?i)^ми\s+","");
         if(Regex.IsMatch(s,@"(?i)\b(плати|поръчай|купи|checkout|pay|order|изпрати|завърши)\b"))throw new Exception("Задай само добавяне на един вид продукт без поръчване или плащане.");
@@ -172,12 +177,27 @@ return {};
         return (s,count);
     }
     async Task<string> Shop(CoreWebView2 core,string request,CancellationToken ct){
-        var (query,amount)=OrderTerms(request);
+        var (address,body)=StoreCommand(request);
+        var compare=Cheapest.IsMatch(body);
+        var (query,amount)=OrderTerms(Regex.Replace(Cheapest.Replace(body,""),@"[ \t]+"," "));
+        void Stage(int stage){
+            if(stage>1)live?.Mark("shop"+(stage-1),"ok");
+            live?.Start("shop"+stage);
+        }
+        Stage(1);
+        if(address!=null){
+            address=KnownAddress(address)??throw new Exception("Провери адреса на магазина.");
+            if(!ConfirmBrowsing("Да потърся ли продукта?",address+"\n"+query+" · "+amount+" бр.\nЩе поискам отделно потвърждение за добавяне.",[Origin(address)],true))return "Отказано.";
+            MarkWeb("Отварям "+new Uri(address).Host);
+            pageFailure=null;core.Navigate(address);await WaitPage(ct);
+            if(!ValidUrl(core.Source)||Origin(core.Source)!=Origin(address))return "Сайтът пренасочи към друг адрес. Провери магазина.";
+        }
         if(loadingPage)await WaitPage(ct);
         if(!ValidUrl(core.Source)||view?.Visible!=true)return "Първо отвори магазина вдясно. После повтори командата с името на продукта.";
         var site=Origin(core.Source);
         void Guard(){
             ct.ThrowIfCancellationRequested();
+            if(usingGrant&&!Authorized([site]))throw new Exception("Временният достъп изтече.");
             if(!ValidUrl(core.Source)||Origin(core.Source)!=site||view?.Visible!=true)throw new Exception("Страницата или магазинът се промени. Операцията спря.");
         }
         async Task<JsonObject> Inspect(object requestObject){
@@ -193,24 +213,33 @@ return {};
             pageFailure=null;core.Navigate(url);await WaitPage(ct);Guard();
         }
         MarkWeb("1/5 · Търся "+query+" в "+new Uri(site).Host);
-        if(Regex.IsMatch(query,@"(?i)^(?:този|текущия|отворения|избрания) (?:продукт|артикул)$|^this (?:product|item)$"))
-            query=(await Inspect(new{op="current"}))["title"]!.ToString();
-        for(int pass=0;pass<2;pass++){
-            var hit=await Inspect(new{op="find",query});
-            if(hit["current"]!=null)break;
-            if(hit["multiple"] is JsonArray many)return "Намерих няколко съвпадения. Напиши точното име или отвори желания продукт.\n• "+string.Join("\n• ",many.Select(x=>x!.ToString()));
-            if(hit["url"]!=null){
-                MarkWeb("Отварям "+hit["name"]);await Task.Delay(480,ct);
-                await Visit(hit["url"]!.ToString());break;
+        JsonObject product;
+        if(compare){
+            Stage(2);
+            product=await CompareOffers(query,amount,Inspect,Visit);
+            query=product["name"]!.ToString();
+        }else{
+            if(Regex.IsMatch(query,@"(?i)^(?:този|текущия|отворения|избрания) (?:продукт|артикул)$|^this (?:product|item)$"))
+                query=(await Inspect(new{op="current"}))["title"]!.ToString();
+            for(int pass=0;pass<2;pass++){
+                var hit=await Inspect(new{op="find",query});
+                if(hit["current"]!=null)break;
+                if(hit["multiple"] is JsonArray many)return "Намерих няколко съвпадения. Напиши точното име или отвори желания продукт.\n• "+string.Join("\n• ",many.Select(x=>x!.ToString()));
+                if(hit["url"]!=null){
+                    MarkWeb("Отварям "+hit["name"]);await Task.Delay(480,ct);
+                    await Visit(hit["url"]!.ToString());break;
+                }
+                if(pass==0&&hit["search"]!=null){
+                    MarkWeb("Проверявам търсачката на магазина…");
+                    await Visit(hit["search"]!.ToString());continue;
+                }
+                return "Не открих точен продукт на страницата. Отвори продукта и повтори командата с пълното име.";
             }
-            if(pass==0&&hit["search"]!=null){
-                MarkWeb("Проверявам търсачката на магазина…");
-                await Visit(hit["search"]!.ToString());continue;
-            }
-            return "Не открих точен продукт на страницата. Отвори продукта и повтори командата с пълното име.";
+            MarkWeb("2/5 · Проверявам името, варианта и допустимото количество…");
+            Stage(2);
+            product=await Inspect(new{op="inspect",query,amount});
         }
-        MarkWeb("2/5 · Проверявам името, варианта и допустимото количество…");
-        var product=await Inspect(new{op="inspect",query,amount});
+        Stage(3);
         string name=product["name"]!.ToString(),url=product["url"]!.ToString(),cart=product["cart"]!.ToString();
         if(cart==""&&product["drawer"]?.GetValue<bool>()!=true)return "Не открих достъп до кошницата за проверка. Нищо не е добавено.";
         string variant=product["variant"]!.ToString(),price=product["price"]!.ToString();
@@ -236,11 +265,15 @@ return {};
         var now=await Inspect(new{op="inspect",query,amount});
         if(!JsonNode.DeepEquals(product,now))return "Данните за продукта се промениха след проверката на кошницата. Провери варианта и цената.";
         int total=checked(before.Value+amount);
+        if(int.TryParse(product["max"]?.ToString(),out var limit)&&total>limit)return "Общият брой би надвишил показания лимит от "+limit+" бр. Нищо не е добавено.";
         var summary=name+(variant!=""?"\nВариант • "+variant:"")+"\nЦена на страницата • "+(price==""?"провери в магазина":price)+
                 "\nВ кошницата сега • "+before+" бр.\nДобавям • "+amount+" бр.    Общо след това • "+total+" бр.";
         int version=navigationVersion;
+        Stage(4);
         MarkWeb("4/5 · Изчаквам потвърждение за "+amount+" бр.");
         await Task.Delay(500,ct);
+        Guard();
+        if(version!=navigationVersion)throw new Exception("Страницата се промени. Провери продукта.");
         if(!AskUser(Notice.Cart,"Да добавя ли продукта?",site+"   •   Само добавяне в кошницата, без поръчка и плащане.","Добави "+amount+" бр.",summary))return "Отказано. Не натиснах бутона за добавяне.";
         Guard();
         if(version!=navigationVersion)throw new Exception("Страницата се промени. Провери продукта.");
@@ -248,11 +281,12 @@ return {};
         if(version!=navigationVersion)throw new Exception("Магазинът промени страницата. Провери продукта.");
         var unsure="Не мога да потвърдя добавянето. Провери кошницата ръчно преди нов опит. Не повторих действието.";
         try{
+            Stage(5);
             MarkWeb("5/5 · Натискам „Добави“ веднъж и сверявам количеството…");
             await Inspect(new{op="add",query,amount,expected=product});
             await Task.Delay(2000,ct);await WaitPage(ct);
             var result=await Count(true,total);
-            if(result==total)return "**Потвърдено в кошницата**\n"+name+(variant==""?"":" • "+variant)+"\nПреди • "+before+" бр.   Добавени • "+amount+" бр.   Общо • "+result+" бр.\nНе е направена поръчка.";
+            if(result==total){live?.Mark("shop5","ok");live?.Finish("Готово");return "**Потвърдено в кошницата**\n"+name+(variant==""?"":" • "+variant)+"\nПреди • "+before+" бр.   Добавени • "+amount+" бр.   Общо • "+result+" бр.\nНе е направена поръчка.";}
             return unsure+(result==null?"":"\nОчаквах "+total+" бр., виждам "+result+" бр.");
         }catch(Exception e){return unsure+"\n"+e.Message;}
     }
