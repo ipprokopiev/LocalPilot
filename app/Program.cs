@@ -1138,6 +1138,14 @@ window.chrome.webview.postMessage("ready");
  build=(1,build.log+"\n"+issue);
  File.WriteAllText(Path.Combine(temp,"build.log"),build.log);
  }
+ if(build.code==0&&File.Exists(exe)&&UnattachedPanels(code) is {} detached){
+    string issueText="Program.cs("+detached.Lines.Split(',')[0]+",1): error LP311: Panel with child controls is not attached to the form.";
+    Record(issueText);build=(1,build.log+"\n"+issueText);
+ }
+ if(build.code==0&&File.Exists(exe)&&System.Text.RegularExpressions.Regex.IsMatch(question,@"(?i)избран|selected")&&StaleSelection(code) is {} selection){
+    string issueText="Program.cs("+selection.Lines.Split(',')[0]+",1): error LP312: Refresh the index from the current selection before removing a row.";
+    Record(issueText);build=(1,build.log+"\n"+issueText);
+ }
  TestResult? result=null;
  if(build.code==0&&File.Exists(exe)&&allowTest!=null){
  work?.Mark("build","ok");work?.Start("test");testing??=allowTest(code);

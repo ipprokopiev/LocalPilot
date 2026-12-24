@@ -80,9 +80,62 @@ partial class Pilot{
         }
         return AssembleFix(root,changes,code);
     }
+    // Only attach a local panel whose only uses are adding children in the same form method.
+    static Fix? UnattachedPanels(string source){
+        var syntax=ParseProgram(source);
+        var changes=new List<TextChange>();
+        foreach(var local in syntax.DescendantNodes().OfType<LocalDeclarationStatementSyntax>()){
+            if(local.Declaration.Variables.Count!=1 || local.Parent is not BlockSyntax block ||
+               block.Parent is not (MethodDeclarationSyntax or ConstructorDeclarationSyntax) ||
+               block.Parent.Parent is not ClassDeclarationSyntax owner ||
+               owner.BaseList?.Types.Any(t=>t.Type.ToString() is "Form" or "System.Windows.Forms.Form")!=true ||
+               !block.Statements.Any(s=>s.ToString().StartsWith("this.Controls.Add(")||s.ToString().StartsWith("Controls.Add(")))continue;
+            var variable=local.Declaration.Variables[0];
+            if(variable.Initializer?.Value is not ObjectCreationExpressionSyntax panel ||
+               panel.Type.ToString() is not ("TableLayoutPanel" or "FlowLayoutPanel" or "Panel"))continue;
+            string name=variable.Identifier.Text;
+            var uses=block.DescendantNodes().OfType<IdentifierNameSyntax>().Where(x=>x.Identifier.Text==name).ToList();
+            if(uses.Count==0||uses.Any(x=>x.Parent?.Parent?.Parent is not InvocationExpressionSyntax call ||
+                call.Expression.ToString()!=name+".Controls.Add"||call.Parent?.Parent!=block))continue;
+            var last=uses.Last().Ancestors().OfType<ExpressionStatementSyntax>().First();
+            changes.Add(new(new TextSpan(last.Span.End,0),"\n"+name+".AutoSize = true; "+name+".Dock = DockStyle.Top; this.Controls.Add("+name+");"));
+        }
+        return AssembleFix(syntax,changes,source);
+    }
+    // A cached field initialized before the user selects an item can point at the wrong row.
+    static Fix? StaleSelection(string source){
+        var syntax=ParseProgram(source);
+        foreach(var branch in syntax.DescendantNodes().OfType<IfStatementSyntax>()){
+            if(branch.Parent is not BlockSyntax block||block.Parent is not MethodDeclarationSyntax method||
+                method.Parent is not ClassDeclarationSyntax type||branch!=block.Statements.First())continue;
+            foreach(var call in branch.Statement.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>()){
+                if(call.Expression is not MemberAccessExpressionSyntax {Name.Identifier.ValueText:"RemoveAt",Expression:MemberAccessExpressionSyntax {Name.Identifier.ValueText:"Items"} items} ||
+                   call.ArgumentList.Arguments.Count!=1 || call.ArgumentList.Arguments[0].Expression is not IdentifierNameSyntax index)continue;
+                string list=items.Expression.ToString(),id=index.Identifier.Text;
+                if(items.Expression is not (IdentifierNameSyntax or MemberAccessExpressionSyntax {Expression:ThisExpressionSyntax}) ||
+                   !branch.Condition.ToString().Contains(list+".SelectedItem != null")||
+                   !branch.Condition.ToString().Contains(id+" >= 0")||method.ToString().Contains(list+".SelectedIndex")||
+                   type.ToString().Contains("SelectedIndexChanged"))continue;
+                var fields=type.Members.OfType<FieldDeclarationSyntax>().Select(f=>f.Declaration);
+                if(!fields.Any(f=>f.Type.ToString()=="int"&&f.Variables.Any(v=>v.Identifier.Text==id&&v.Initializer?.Value.ToString()=="-1")) ||
+                   !fields.Any(f=>f.Type.ToString() is "ListBox" or "ComboBox" && f.Variables.Any(v=>v.Identifier.Text==list.Split('.').Last())))continue;
+                // Snapshot once. Notifications after the first removal may recompute a field before the second.
+                var reads=branch.DescendantNodes().OfType<IdentifierNameSyntax>().Where(x=>x.Identifier.Text==id).ToArray();
+                if(reads.Any(x=>x.Parent is MemberAccessExpressionSyntax or AssignmentExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax))continue;
+                string snapshot="selectedRow";
+                while(method.ToString().Contains(snapshot))snapshot+="_";
+                var edits=reads.Select(x=>new TextChange(x.Span,snapshot)).ToList();
+                edits.Add(new(new TextSpan(branch.SpanStart,0),"var "+snapshot+" = "+list+".SelectedIndex; "));
+                return AssembleFix(syntax,edits,source);
+            }
+        }
+        return null;
+    }
     static Fix? InferredFix(string source,string log){
         var root=ParseProgram(source);
         var faults=ReadFaults(log);
+        if(faults.Any(f=>f.Detail.StartsWith("LP311:")))return UnattachedPanels(source);
+        if(faults.Any(f=>f.Detail.StartsWith("LP312:")))return StaleSelection(source);
         bool At(SyntaxNode n,string number){
             var s=n.GetLocation().GetLineSpan();
             return faults.Any(f=>f.Line>s.StartLinePosition.Line&&f.Line<=s.EndLinePosition.Line+1&&f.Detail.StartsWith(number+":"));
@@ -99,6 +152,30 @@ partial class Pilot{
                 }
             }
         }
+        foreach(var attr in root.DescendantNodes().OfType<AttributeListSyntax>()){
+            if(attr.Parent is FieldDeclarationSyntax && attr.Attributes.Count==1 && At(attr,"CS0592") &&
+               attr.Attributes[0].Name.ToString() is "Designer" or "DesignerAttribute" or "System.ComponentModel.Designer")
+                changes.Add(new(attr.Span,""));
+        }
+        foreach(var call in root.DescendantNodes().OfType<InvocationExpressionSyntax>()){
+            if(At(call,"CS0103") && call.Expression.ToString()=="InitializeComponent" && call.ArgumentList.Arguments.Count==0 &&
+                call.Parent is ExpressionStatementSyntax statement && statement.Parent is BlockSyntax &&
+                call.Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault() is {} owner &&
+                owner.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(n=>n.Expression.ToString().Contains("Controls.Add")))
+                changes.Add(new(statement.Span,""));
+            var args=call.ArgumentList.Arguments;
+            if(At(call,"CS1503") && call.Expression.ToString()=="Array.IndexOf" && args.Count==2 &&
+                args[0].Expression is MemberAccessExpressionSyntax collection && collection.Name.Identifier.ValueText=="Items" &&
+                args[1].Expression is not InvocationExpressionSyntax)
+                changes.Add(new(call.Span,collection+".IndexOf("+args[1]+")"));
+        }
+        foreach(var creation in root.DescendantNodes().OfType<ObjectCreationExpressionSyntax>()){
+            if(!At(creation,"CS1503")||creation.Type.ToString() is not ("Font" or "System.Drawing.Font"))continue;
+            if(creation.ArgumentList?.Arguments is {Count:3} a && a[0].ToString() is "this.Font" or "Font" &&
+                a[1].Expression.IsKind(SyntaxKind.NumericLiteralExpression)&&a[2].ToString().Contains("FontStyle."))
+                changes.Add(new(a[0].Span,a[0]+".FontFamily"));
+        }
+        if(changes.Count!=0)return AssembleFix(root,changes,source);
         foreach(var import in root.DescendantNodes().OfType<UsingDirectiveSyntax>()){
             if(import.Alias==null&&At(import,"CS0246"))changes.Add(new(import.Span,""));
         }
@@ -134,6 +211,8 @@ partial class Pilot{
         var next=original.WithChanges(changes.OrderBy(t=>t.Span.Start));
         var lines=changes.Select(c=>original.Lines.GetLineFromPosition(c.Span.Start).LineNumber).Distinct().Order().ToArray();
         if(SyntaxErrors(next.ToString())>SyntaxErrors(source))return null;
-        return new(next.ToString(),string.Concat(lines.Select(i=>$"@@ ред {i+1}\n- {original.Lines[i]}\n+ {next.Lines[i]}\n")),string.Join(", ",lines.Select(i=>i+1)));
+        var diff=string.Concat(changes.OrderBy(t=>t.Span.Start).Select(t=>
+            $"@@ ред {original.Lines.GetLineFromPosition(t.Span.Start).LineNumber+1}\n- {original.ToString(t.Span)}\n+ {t.NewText}\n"));
+        return new(next.ToString(),diff,string.Join(", ",lines.Select(i=>i+1)));
     }
 }

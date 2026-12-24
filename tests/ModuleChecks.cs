@@ -14,6 +14,13 @@ partial class Pilot {
             var fixedSource=InferredFix(duplicate,"Program.cs(2,9): error CS0111: duplicate");
             Require(fixedSource!=null&&fixedSource.Code.Contains("WriteLine")&&!fixedSource.Code.Contains("A(){}"),"remove empty duplicate constructor");
             Require(InferredFix(duplicate.Replace("A(){}","A(){ System.Console.WriteLine(2); }"),"Program.cs(2,9): error CS0111: duplicate")==null,"preserve conflicting nonempty constructors");
+            var panel="class Screen : Form { void Setup(){ this.Controls.Add(new Label()); var p=new Panel(); p.Controls.Add(new Button()); } }";
+            var attached=UnattachedPanels(panel);
+            Require(attached!=null&&attached.Code.Contains("this.Controls.Add(p)")&&UnattachedPanels(attached.Code)==null,"attach detached container once");
+            var stale="class Screen : Form { int row=-1; ListBox data; void Run(){ if(data.SelectedItem != null && row >= 0){data.Items.RemoveAt(row);} } }";
+            var selected=StaleSelection(stale);
+            Require(selected!=null&&selected.Code.Contains("data.SelectedIndex")&&selected.Code.Contains("RemoveAt(selectedRow)")&&StaleSelection(selected.Code)==null,"retain selected index during removal");
+            Require(StaleSelection(stale.Replace("row=-1","row=1"))==null,"skip unrelated index");
             var cases=new[]{
                 "class Start { static void Main(){ System.Console.WriteLine(1); } }",
                 "using System;\nnamespace Example;\nclass App { static void Main(){ Run(); } static void Run(){ Console.WriteLine(2); } }",
