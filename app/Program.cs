@@ -1215,6 +1215,10 @@ window.chrome.webview.postMessage("ready");
     return await Dot(temp,ct,"publish",app+".csproj","-c","Release","-r","win-x64","--self-contained","false","-p:PublishSingleFile=true","-p:ImportDirectoryBuildTargets=false","-p:ImportDirectoryBuildProps=false","-o","out");
  }
  var changes=Path.Combine(temp,"changes.txt");
+ var learning=new Learning(question,info=>{
+    Record(info);
+    work?.Mark("experience","ok",info);
+ });
  void Record(string message){
  File.AppendAllText(changes,message+Environment.NewLine);
  diagnostic?.Invoke(message);
@@ -1294,6 +1298,7 @@ window.chrome.webview.postMessage("ready");
     work?.Mark("repair","ok",$"Проверени поправки • {tries}/{limit}");
  }
  if(build.code==0&&File.Exists(exe)){
+ if(evaluated&&!verifyingGap)learning.Record(code,true,result?.Passed==true);
  if(work!=null){
     work.Mark("code","ok");
     var audit=acceptedSource==code?acceptedReview!:await work.Audit(code,ct);
@@ -1357,6 +1362,7 @@ window.chrome.webview.postMessage("ready");
  conditionBaseline=null;
  bool advanced=accepted&&(phase<bestStage||phase==bestStage&&(syntax<bestSyntax||syntax==bestSyntax&&count<bestCount));
  bool retained=advanced||accepted&&phase==bestStage&&syntax==bestSyntax&&count==bestCount;
+ if(evaluated&&!retained)learning.Record(code,false,false);
  if(evaluated){
     string why=lost?"Отпадна успешен тест":phase>bestStage?"Регресия":advanced?"Напредък":
         count>bestCount?"Повече грешки":faults.Select(f=>f.Detail).SequenceEqual(bestFaults.Select(f=>f.Detail))?"Същият проблем":"Променена диагностика";
@@ -1383,13 +1389,21 @@ window.chrome.webview.postMessage("ready");
     feedback="Repeated layout defect. Recalculate parent client bounds and sibling spacing after scaling. Avoid previous positions. "+actualResult!.Failure;
     tell("Три еднакви визуални дефекта · преизчислявам разположението · "+state.Model);
  }
- if(!changeLayout&&tries<limit&&(result!=null?UiEvidenceFix(code,result):syntax>0?StructuralFix(code,faults):InferredFix(code,bestLog)) is {} automatic&&previous.Add(automatic.Code)){
+ learning.Begin(code,faults,result);
+ if(!changeLayout&&tries<limit&&learning.Recall() is {} learned&&previous.Add(learned.Code)){
+    state.Applied();pendingPatch=true;code=learned.Code;author="Памет";
+    Diagnostics.Learned("replay");
+    tell("Памет · повторно проверявам позната поправка · ред "+learned.Lines);
+    patch?.Invoke(new(tries+1,Preview:learned.Diff));patch?.Invoke(new(tries+1,Diff:learned.Diff,Source:code));
+    Record(learned.Diff);compileMessage="Компилирам след поправка от паметта…";continue;
+ }
+ if(!changeLayout&&tries<limit&&(result!=null?UiEvidenceFix(code,result):syntax>0?StructuralFix(code,faults):InferredFix(code,bestLog)) is {} automatic&&!learning.FailedBefore(automatic.Code)&&previous.Add(automatic.Code)){
     pendingPatch=true;state.Applied();code=automatic.Code;
     tell("Roslyn · коригирам редове "+automatic.Lines);
     patch?.Invoke(new(tries+1,Preview:automatic.Diff));patch?.Invoke(new(tries+1,Diff:automatic.Diff,Source:code));
     Record(automatic.Diff);compileMessage="Компилирам след автоматичната поправка…";continue;
  }
- if(!changeLayout&&tries<limit&&result!=null&&ConditionCandidates(code,result).FirstOrDefault(f=>!previous.Contains(f.Code)) is {} condition){
+ if(!changeLayout&&tries<limit&&result!=null&&ConditionCandidates(code,result).FirstOrDefault(f=>!previous.Contains(f.Code)&&!learning.FailedBefore(f.Code)) is {} condition){
     conditionBaseline=result;
     previous.Add(condition.Code);state.Applied();pendingPatch=true;code=condition.Code;
     tell("Проверявам условието за въвеждане · ред "+condition.Lines);
@@ -1397,7 +1411,7 @@ window.chrome.webview.postMessage("ready");
     Record(condition.Diff);compileMessage="Повтарям всички проверки на интерфейса…";continue;
  }
  if(result?.Failure.StartsWith("Layout:")==true&&tries<limit&&
-    (changeLayout?Reflow(code):FixLayout(code,result.Failure)) is { } layout&&previous.Add(layout.Fix.Code)){
+    (changeLayout?Reflow(code):FixLayout(code,result.Failure)) is { } layout&&!learning.FailedBefore(layout.Fix.Code)&&previous.Add(layout.Fix.Code)){
     state.Applied();pendingPatch=true;code=layout.Fix.Code;
     tell($"Проверени поправки {tries}/{limit} · коригирам подредбата на прозореца…");
     work?.Mark("repair","active","Проверявам променената подредба");
@@ -1420,6 +1434,7 @@ window.chrome.webview.postMessage("ready");
  if(decision==RepairDecision.Stop)throw new OperationCanceledException(ct);
  previous.Continue();limit=previous.Limit;
  if(decision==RepairDecision.Rewrite){
+ learning.Reset();
  Record($"Разрешено пренаписване след {tries} опита.");
  File.WriteAllText(Path.Combine(temp,$"Program.before-{tries}.txt"),bestCode);
  code=bestCode;errors=bestErrors;await Generate(true);
@@ -1434,7 +1449,7 @@ window.chrome.webview.postMessage("ready");
  ct.ThrowIfCancellationRequested();
  var reviewer=state.Model;
  string reference=stalled>0&&faults.Length>0?await references.Find(faults[0].Detail,result,msg=>{tell(msg);Record(msg);},ct):"";
- string history=reference+previous.Context;
+ string history=learning.Hint+reference+previous.Context;
  var target=(result!=null||state.Level==2||faults.Length>=3||code.Contains("Controls.Clear("))?TargetMethod(code,faults,result):null;
  int methodLine=target==null?0:target.GetLocation().GetLineSpan().StartLinePosition.Line+1;
  string issueKey=result?.Startup?.Reason.ToString()??faults.FirstOrDefault()?.Detail.Split(':')[0]??"unknown";
@@ -1464,6 +1479,10 @@ window.chrome.webview.postMessage("ready");
  fix=plan.Apply(json);
  }
  ct.ThrowIfCancellationRequested();
+ if(learning.FailedBefore(fix.Code)){
+    Diagnostics.Learned("avoided");
+    throw new InvalidDataException("Памет · този вариант вече е проверен и влоши резултата. Избери друг подход.");
+ }
  if(!previous.Add(fix.Code))throw new InvalidDataException("Този вариант вече е проверен. Еквивалентна поправка.");
  author=reviewer;
  state.Applied();pendingPatch=true;code=fix.Code;
