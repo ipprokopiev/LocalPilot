@@ -27,6 +27,9 @@ if($Online){
     $form=[Activator]::CreateInstance($client)
     try{
         $instance=[Reflection.BindingFlags]'Instance,NonPublic'
+        # A headless test never raises Shown. Enable the check without starting the production timer or exit installer.
+        $toggle=$client.GetField('autoUpdates',$instance)
+        if($toggle){$toggle.GetValue($form).Checked=$true}
         $task=$client.GetMethod('CheckRelease',$instance).Invoke($form,@($false))
         $watch=[Diagnostics.Stopwatch]::StartNew()
         while(!$task.IsCompleted -and $watch.Elapsed.TotalMinutes -lt 3){
