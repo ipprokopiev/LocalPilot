@@ -5,7 +5,7 @@ partial class Pilot {
     enum AgentRole { Manager, Architect, Writer, Designer, Tester, Inspector, Researcher, Quality }
     static readonly string[] roleNames=["Ръководител","Архитект","Програмист","Дизайнер","Тестер","Инспектор","Изследовател","Контрол на качеството"];
     static string RoleName(AgentRole role)=>roleNames[(int)role];
-    sealed record TeamConfig(Dictionary<AgentRole,string> Picks,bool Parallel=true);
+    sealed record TeamConfig(Dictionary<AgentRole,string> Picks,bool Parallel=true,string ReviewServer="",string ReviewModel="");
     TeamConfig agentSettings=new(new());
     static string TeamFile=>Path.Combine(root,"agents.json");
     void LoadAgents(){

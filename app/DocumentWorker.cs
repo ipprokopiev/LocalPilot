@@ -5,7 +5,7 @@ using System.Text.Json;
 partial class Pilot {
     sealed record ReadResult(DocData? Data,string? Error,byte[]? Output=null);
     sealed record FilePart(string Name,byte[] Data);
-    sealed record WriteJob(byte[]? Source,DocPlan Plan,string Request="",FilePart[]? Files=null);
+    sealed record WriteJob(byte[]? Source,DocPlan Plan,string Request="",FilePart[]? Files=null,int PreviewPage=0);
     static void DocumentWorker(string ext,bool write=false){
         ReadResult result;
         try{
@@ -20,7 +20,7 @@ partial class Pilot {
             data.Position=0;
             if(write){
                 var job=JsonSerializer.Deserialize<WriteJob>(data)??throw BadChange("Липсва задача.");
-                result=new(null,null,RenderDocument(ext,job));
+                result=new(null,null,job.PreviewPage>0?PreviewBytes(ext,job.Source!,job.PreviewPage):RenderDocument(ext,job));
             }else result=new(new DocumentReader((n,total)=>Console.Error.WriteLine($"LP-OCR {n}/{total}")).Read(data,ext),null);
         }catch(Exception e){
             var error=e.GetType().Name.Contains("Password")||e.GetType().Name.Contains("Encrypted")?"Файлът е защитен. Избери копие без парола.":

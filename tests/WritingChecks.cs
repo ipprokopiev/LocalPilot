@@ -24,6 +24,25 @@ partial class Pilot {
         var errors=new OpenXmlValidator().Validate(pkg).Take(4).Select(e=>e.Path?.XPath+" "+e.Description).ToArray();
         CheckWritten(errors.Length==0,"Office schema "+string.Join("\n",errors));
     }
+    sealed class FileTeamTest:HttpMessageHandler {
+        public List<string> Calls=[];
+        int checks;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct){
+            var obj=System.Text.Json.Nodes.JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;
+            var fields=obj["format"]?["properties"]?.AsObject()??throw new Exception("schema expected");
+            var role=obj["model"]!.ToString();
+            Calls.Add(role+":"+fields.First().Key);
+            string reply;
+            if(fields.ContainsKey("parts"))reply="""{"parts":["JSON","CSV"]}""";
+            else if(fields.ContainsKey("missing"))reply=++checks==1?"""{"missing":["Липсва цена 12"]}""":"""{"missing":[]}""";
+            else if(fields.ContainsKey("changes")){
+                bool csv=obj["messages"]![0]!["content"]!.ToString().Contains(".csv");
+                var value=csv?"Име,Цена\nКафе,12":checks==0?"{}":"{\"цена\":12}";
+                reply=JsonSerializer.Serialize(new{title="Данни",changes=new[]{new{op="content",at="",text=value}}});
+            }else throw new Exception("unexpected tool");
+            return new(){Content=new StringContent(JsonSerializer.Serialize(new{message=new{content=reply},done=true})+"\n")};
+        }
+    }
     internal static void TestWriting(){
         var first=RenderDocument(".pdf",new(null,new("Тест",[new("page","","Първи")])));
         RenderDocument(".pdf",new(first,new("Тест",[new("replace","Първи","Втори")])));
@@ -34,16 +53,18 @@ partial class Pilot {
             try{
                 await Task.Delay(2600);form.detect.Stop();form.resourceClock.Stop();
                 form.ClearChat();form.save.Checked=false;
-                bool approve=true;
+                bool approve=true;int declineAt=0;
                 using var timer=new System.Windows.Forms.Timer{Interval=120};
                 timer.Tick+=(_,_)=>{
                     foreach(var dialog in form.OwnedForms.OfType<Sheet>()){
+                        if(dialog.Text=="Да продължа ли от последния файл?"){dialog.DialogResult=DialogResult.OK;continue;}
+                        if(dialog.Controls.OfType<Button>().Any(b=>b.Text=="Възстанови"))dialog.DialogResult=DialogResult.OK;
                         if(dialog.Text=="Ставка на ДДС"){
                             dialog.Controls.OfType<TextBox>().Single().Text="20";
                             dialog.Controls.OfType<Button>().Single(b=>b.Text=="Продължи").PerformClick();
                         }
                         if(dialog.Controls.OfType<Button>().Any(b=>b.Text=="Запази"))
-                            dialog.DialogResult=approve?DialogResult.OK:DialogResult.Cancel;
+                            dialog.DialogResult=approve&&(declineAt==0||--declineAt!=0)?DialogResult.OK:DialogResult.Cancel;
                     }
                 };
                 timer.Start();
@@ -59,13 +80,56 @@ partial class Pilot {
                 }
                 var textPath=await Send("/txt текст: Здравей\nВтори","Втори");
                 var newText=await Send("/doc замени ред 2: Промяна","Промяна");
+                var revisions=FileVersions(newText);
+                CheckWritten(revisions.Count==2&&DecodeText(await RevisionBytes(revisions[1],default)).EndsWith("Втори"),"version chain and verified restore input");
+                CheckWritten(Difference("a","b").Contains("+ b"),"revision diff");
+                CheckWritten(PreviewBytes(".pdf",first,1).Length>1000,"PDF page renderer");
+                CheckWritten(DecodeText(PreviewBytes(".html","<script>alert(1)</script>"u8.ToArray(),1)).Contains("&lt;script&gt;"),"isolated HTML");
+                form.SetAutonomy(Autonomy.Timed,5);
+                CheckWritten(form.AutoCopy(".docx",new("",[]))&&!form.AutoCopy(".py",new("",[])),"timed copies");
+                form.copyUntil=0;
+                CheckWritten(!form.AutoCopy(".docx",new("",[])),"grant expired");
+                form.SetAutonomy(Autonomy.Observe);
+                CheckWritten(form.BlockedInObserve("/word текст: проба")&&!form.BlockedInObserve("Какво пише в документа?"),"observe");
+                form.SetAutonomy(Autonomy.Standard);
                 CheckWritten(File.ReadAllText(textPath).EndsWith("Втори"),"original preserved");
+                form.ShowFilePane(newText,true);
+                for(int spin=0;spin<120&&!form.filePane!.Controls.OfType<Panel>().SelectMany(c=>c.Controls.OfType<Microsoft.Web.WebView2.WinForms.WebView2>()).Any(w=>w.CoreWebView2!=null);spin++)await Task.Delay(100);
+                var preview=form.filePane!.Controls.OfType<Panel>().SelectMany(c=>c.Controls.OfType<Microsoft.Web.WebView2.WinForms.WebView2>()).Single();
+                string displayed="";
+                for(int spin=0;spin<60;spin++){
+                    await Task.Delay(100);
+                    displayed=await preview.ExecuteScriptAsync("document.body?.innerText.includes('Втори')");
+                    if(displayed=="true")break;
+                }
+                Console.WriteLine("preview "+displayed+" "+form.filePane.Controls.OfType<Label>().Single().Text+" "+Clip(await preview.ExecuteScriptAsync("document.body?.innerText"),150));
+                CheckWritten(preview.CoreWebView2!=null&&!preview.CoreWebView2.Settings.IsScriptEnabled&&displayed=="true","side pane actual previous version");
+                form.filePane.Dispose();form.Side(false);
+                await form.RestoreFile(newText,revisions[1],default);
+                CheckWritten(form.lastSavedFile!=newText&&File.ReadAllText(form.lastSavedFile!).EndsWith("Втори")&&FileVersions(form.lastSavedFile!).Count==3,"restored as new version");
+                form.ClearAttachment();form.AttachFiles([newText]);
                 form.AttachFiles([textPath]);await Send("/diff","Промяна");
                 form.ClearAttachment();
                 await Send("/json данни: {\"id\":1}","id");
                 await Send("/doc замени „1“ с „2“","2");
                 form.ClearAttachment();
+                form.input.Text="/txt текст: Старт\\n-> /doc добави накрая: Край\\n-> /convert docx".Replace("\\n","\n");
+                await form.Run();
+                CheckWritten(form.history.Last().Plan?.Caption=="Готово"&&form.documents.Single().Name.EndsWith(".docx"),"serial file chain");
+                form.ClearAttachment();
+                form.input.Text="/txt текст: Старт\\n-> /doc добави накрая: Б\\n-> /doc добави накрая: Б".Replace("\\n","\n");
+                await form.Run();
+                CheckWritten(form.history.Last().Plan?.Caption=="Незавършено"&&form.input.Text=="/doc добави накрая: Б"&&File.ReadAllText(form.documents.Single().FileName).Count(c=>c=='Б')==1,"loop stopped, checkpoint retained");
+                form.input.Clear();form.ClearAttachment();
                 var csv=await Send("/csv данни: Име|Цена\nКафе|12","Кафе");
+                const string convertBoth="Преобразувай в XLSX и TSV";
+                declineAt=2;form.input.Text=convertBoth;await form.Run();
+                var firstCopy=form.documents.Single().FileName;
+                CheckWritten(form.fileCheckpoint?.Saved.Count==1&&firstCopy.EndsWith(".xlsx"),"pause after first verified file");
+                form.input.Text=convertBoth;await form.Run();
+                CheckWritten(form.history.Last().Plan?.Caption=="Готово"&&form.documents.Single().Name.EndsWith(".tsv")&&
+                    form.history.Where(t=>t.Document!=null).TakeLast(2).First().Document==firstCopy,"resume only missing output");
+                form.ClearAttachment();form.AttachFiles([csv]);
                 await Send("/doc B2=15","15");
                 await Send("/convert xlsx","Кафе");
                 await Send("преобразувай в csv","15");
@@ -230,6 +294,29 @@ partial class Pilot {
                     var generated=await Send("Създай Word файл с оферта за 100 броя бял SUNLU PLA филамент на цена 10 евро за брой без ДДС. Посочи количеството, единичната цена и общата сума на отделни редове.","100");
                     await ReopenOffer(generated);
                 }
+                form.ClearAttachment();
+                foreach(string invalid in new[]{"{}","bad","{\"missing\":[\"\"]}","{\"missing\":[\"липсва цена\"]}"}){
+                    try{CheckReview(invalid,".txt");throw new Exception("accepted bad review");}
+                    catch(InvalidDataException){CheckWritten(true,"unverified coverage rejected");}
+                }
+                var handler=new FileTeamTest();
+                using var fake=new HttpClient(handler){BaseAddress=new Uri("http://127.0.0.1:11434/")};
+                routineApi.Value=fake;
+                try{
+                    form.profiles=new[]{"Writer","Manager","Quality"}.Select(id=>new Profile(id,id,"2B",["completion"],Bytes:GiB)).ToList();
+                    form.capacity=new Capacity(new LoadInfo(15,32*GiB,24*GiB,[]),[]);
+                    form.agentSettings=new(new(){[AgentRole.Writer]="Writer",[AgentRole.Manager]="Manager",[AgentRole.Quality]="Quality"});
+                    form.model.Items.Clear();form.model.Items.Add(AutoId);form.model.SelectedItem=AutoId;
+                    form.assignments[Job.Summary]="Writer";
+                    form.SetAutonomy(Autonomy.Copies);
+                    form.input.Text="Създай JSON и CSV за кафе с цена 12";
+                    await form.Run();
+                    Console.WriteLine(string.Join(" ",handler.Calls));
+                    if(form.history.Last().Plan?.Caption!="Готово")throw new Exception(Clip(form.log.Text[^Math.Min(form.log.TextLength,900)..],900));
+                    var saved=form.history.Where(t=>t.Document!=null).TakeLast(2).ToArray();
+                    CheckWritten(handler.Calls.Contains("Manager:parts")&&handler.Calls.Count(c=>c=="Quality:missing")==3&&handler.Calls.Contains("Quality:title")&&
+                        saved.All(t=>File.ReadAllText(t.Document!).Contains("12")),"multi model planner + verified retry + two complete files");
+                }finally{routineApi.Value=null;}
             }catch(Exception e){error=e;}finally{form.Close();}
         };
         Application.Run(form);if(error!=null)throw new Exception("Writing tests",error);

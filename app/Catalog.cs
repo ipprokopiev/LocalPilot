@@ -60,7 +60,7 @@ if(args.op==='catalog'){
         var number=Regex.Replace(m.Groups[2].Value,@"\D","")+"."+m.Groups[3].Value;
         return decimal.TryParse(number,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var v)&&v>0?(v,currency):null;
     }
-    async Task<JsonObject> CompareOffers(string query,int amount,Func<object,Task<JsonObject>> inspect,Func<string,Task> visit){
+    async Task<Dictionary<string,(string name,decimal value,string currency)>> CollectOffers(string query,Func<object,Task<JsonObject>> inspect,Func<string,Task> visit){
         var offers=new Dictionary<string,(string name,decimal value,string currency)>(StringComparer.Ordinal);
         var seen=new HashSet<string>();
         bool category=false,filtered=false,searched=false;
@@ -94,6 +94,10 @@ if(args.op==='catalog'){
         if(offers.Count==0)throw new Exception("Не намерих налични оферти с еднозначна цена за „"+query+"“. Отвори категорията или уточни името.");
         if(offers.Values.Select(x=>x.currency).Distinct().Count()!=1)throw new Exception("Цените са в различни валути. Избери една валута в магазина.");
         MarkWeb($"Сравнявам {offers.Count} оферти по цена за брой. Пропуснати записи с неясна цена • {skipped}.");
+        return offers;
+    }
+    async Task<JsonObject> CompareOffers(string query,int amount,Func<object,Task<JsonObject>> inspect,Func<string,Task> visit){
+        var offers=await CollectOffers(query,inspect,visit);
         foreach(var (url,offer) in offers.OrderBy(x=>x.Value.value).Take(12)){
             MarkWeb($"Проверявам {offer.name} · {offer.value:0.00} {offer.currency} за брой");
             await visit(url);

@@ -74,14 +74,19 @@ partial class Pilot {
                 Check(!ParallelAgents(new Capacity(new LoadInfo(95,32*GiB,24*GiB,[]),[]),f.profiles[1],f.profiles[2])
                     &&!ParallelAgents(f.capacity,f.profiles[1],f.profiles[1]),"CPU and same model serialize");
                 using var timer=new System.Windows.Forms.Timer{Interval=400};
-                int selectors=0;
+                int selectors=0;bool reviewSettings=false;
                 timer.Tick+=(_,_)=>{
                     var form=Application.OpenForms.Cast<Form>().FirstOrDefault(x=>x.Text=="LocalPilot · Екип от AI агенти");
                     if(form==null)return;
-                    timer.Stop();selectors=form.Controls.OfType<ComboBox>().Count();form.Close();
+                    timer.Stop();
+                    var fields=form.Controls.OfType<ComboBox>().ToList();
+                    selectors=fields.Count(c=>c.Items.Cast<Option>().Any(item=>item.Key=="Writer"));
+                    reviewSettings=fields.Count==9&&fields.Count(c=>c.Items.Cast<Option>().Any(item=>item.Key==HomeOllama))==1&&
+                        form.Controls.OfType<TextBox>().Any(t=>t.PlaceholderText.Contains("Име на модел"));
+                    form.Close();
                 };
                 timer.Start();f.ShowAgents();
-                Check(selectors==8,"settings dialog");
+                Check(selectors==8&&reviewSettings,"eight role selectors and additional review server/model");
                 var handler=new TeamHandler();
                 api=new HttpClient(handler){BaseAddress=api.BaseAddress};
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(65));

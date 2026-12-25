@@ -60,7 +60,7 @@ partial class Pilot
         if (draft) EndRecall();
         return true;
     }
-    void ResetFeed() { ClearDocuments(); sentMessages.Clear(); EndRecall(); buildActions.Clear(); docActions.Clear(); log.Clear(); queued.Clear(); Post(new { kind = "clear" }); }
+    void ResetFeed() { fileCheckpoint=null;if(filePane is {IsDisposed:false}){filePane.Dispose();Side(false);}ClearDocuments(); sentMessages.Clear(); EndRecall(); buildActions.Clear(); docActions.Clear(); log.Clear(); queued.Clear(); Post(new { kind = "clear" }); }
     async Task BuildFeed()
     {
         try
@@ -75,7 +75,7 @@ partial class Pilot
             core.WebMessageReceived += (_, e) =>
             {
                 var payload = e.TryGetWebMessageAsString();
-                if (e.Source == "about:blank" && payload.Split(':', 2) is ["openDoc" or "editDoc" or "showDoc", var docKey])
+                if (e.Source == "about:blank" && payload.Split(':', 2) is ["previewDoc" or "versionsDoc" or "openDoc" or "editDoc" or "showDoc", var docKey])
                 {
                     BeginInvoke((Action)(() => DocumentAction(payload.Split(':')[0], docKey))); return;
                 }
@@ -390,7 +390,7 @@ window.chrome.webview.addEventListener("message",e=>{
  if(m.mine)last.textContent=raw;else format(last,raw);
  if(m.docToken){
   const actions=node("div",a,null,"build-actions");
-  for(const [cmd,label] of [["showDoc","Покажи в папката"],["editDoc","Редактирай"],["openDoc","Отвори"]]){
+  for(const [cmd,label] of [["previewDoc","Преглед"],["versionsDoc","Версии"],["showDoc","Покажи в папката"],["editDoc","Редактирай"],["openDoc","Отвори"]]){
    const b=node("button",actions,label);b.type="button";
    b.onclick=()=>window.chrome.webview.postMessage(cmd+":"+m.docToken);
   }

@@ -22,7 +22,7 @@ partial class Pilot {
             try{AttachFiles(picker.FileNames);}catch(Exception e){Inform(e.Message,true);return true;}
         }
         if(photo!=null&&text.Length==0){input.Text="/ocr";text="/ocr";}
-        if(photo!=null&&(ToolIntent(text) is {TaskText:not "files"}||IsScanRequest(text)||text.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||text.StartsWith("/word ",StringComparison.OrdinalIgnoreCase))){
+        if(photo!=null&&(IsWorkflow(text)||ToolIntent(text)!=null||IsScanRequest(text)||text.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||text.StartsWith("/word ",StringComparison.OrdinalIgnoreCase))){
             byte[] data=Convert.FromBase64String(photo);
             ClearAttachment();documents.Add(new(photoName){Pixels=data});RefreshDocuments();
         }

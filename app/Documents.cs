@@ -174,15 +174,16 @@ partial class Pilot {
         if(question.Length==0&&documents.All(d=>ScanImage(d.Name)||d.Name.EndsWith(".pdf",StringComparison.OrdinalIgnoreCase))&&
            (documents.All(d=>ScanImage(d.Name))||Pick(Job.Summary)==null))question="/ocr";
         if(question.Length==0)question=documents.Count==1?"Обобщи документа и посочи основните факти.":"Сравни документите и посочи общото и разликите.";
-        bool scan=knowledge==null&&IsScanRequest(question);
-        var intent=scan||knowledge!=null?null:DocumentIntent(question);
-        bool find=knowledge!=null?direct:scan||intent?.Direct!=null||intent?.TaskText==""||question.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||question.Equals("/stats",StringComparison.OrdinalIgnoreCase);
+        bool flow=knowledge==null&&IsWorkflow(question);
+        bool scan=!flow&&knowledge==null&&IsScanRequest(question);
+        var intent=flow||scan||knowledge!=null?null:DocumentIntent(question);
+        bool find=knowledge!=null?direct:flow||scan||intent?.Direct!=null||intent?.TaskText==""||question.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||question.Equals("/stats",StringComparison.OrdinalIgnoreCase);
         var job=Job.Summary;
         var id=find?"Търсене":Pick(job);
-        if(id==null&&intent is {Edit:true,Ext:".docx"}&&DocumentLanguage(intent.TaskText)=="bg"&&WantsTable(intent.TaskText)&&WantsVat(intent.TaskText)){
+        if(id==null&&intent is {Edit:true,Ext:".docx"}&&DocumentLanguage(intent.TaskText)=="bg"&&(WantsTable(intent.TaskText)&&WantsVat(intent.TaskText)||RequestedDuration(intent.TaskText)!="")){
             id="Изчисление";find=true;
         }
-        if(id==null){Inform(Unavailable(job));return;}
+        if(id==null){Say("LocalPilot",Unavailable(job));return;}
         var name=find?id:SelectForLoad(id,job);
         using var usage=new UsageScope(this);
         using var recovery=new RecoveryScope(knowledge==null&&InAuto?profiles.ToArray():[],job,_=>{},()=>capacity).Activate();
@@ -199,8 +200,14 @@ partial class Pilot {
             input.Clear();
             Say("ТИ",question+(documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name))));
             if(knowledge!=null){await AnswerKnowledge(knowledge,direct,name,cancel.Token);return;}
+            if(flow){
+                inFileWorkflow=true;
+                try{await RunWorkflow(question,cancel.Token);}
+                finally{inFileWorkflow=false;}
+                return;
+            }
             if(scan){await OutputScan(question,cancel.Token);return;}
-            if(intent!=null){await WriteFromChat(intent,question,name,cancel.Token);return;}
+            if(intent!=null){await RunFileStep(intent,question,name,cancel.Token);return;}
             await AnswerDocuments(question,name,cancel.Token);
         }catch(OperationCanceledException){if(!IsDisposed)Say("LocalPilot","Задачата е прекъсната.");}
         catch(Exception e){

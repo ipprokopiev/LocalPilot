@@ -31,6 +31,7 @@ partial class Pilot {
         if(!docActions.TryGetValue(token,out var path))return;
         try{
             if(!WrittenFile(path)){Inform("Не намирам файла в папката с документи.");return;}
+            if(command is "previewDoc" or "versionsDoc"){ShowFilePane(path,command=="versionsDoc");return;}
             if(command=="editDoc"){
                 if(active!=null){Inform("Изчакай текущата задача.");return;}
                 if((photo!=null||documents.Any(d=>d.FileName!=path))&&!AskUser(Notice.Info,"Да сменя ли прикачените файлове?","Ще остане само избраният файл.","Продължи",path))return;
@@ -86,15 +87,21 @@ partial class Pilot {
             }
             intent=intent with{TaskText=task+"\nИзползвай ставка ДДС "+rate.Value+"%."};
         }
+        if(direct==null&&name=="Изчисление")throw BadChange("Не открих еднозначна промяна. Включи Ollama за редакция по описание.");
         byte[]? bytes=null;
         if(original!=null){bytes=new byte[original.Length];await original.ReadExactlyAsync(bytes,ct);}
         DocPlan plan;
         ReadResult result;
         string feedback="",languageNote="";
+        var tried=new HashSet<string>();
+        var reviewer=ResolveAgent(AgentRole.Quality,name);
+        var rejected=new HashSet<string>();
+        if(direct==null)Say("LocalPilot","Създаване · "+name+"   Проверка · "+reviewer,step:true);
         for(int attempt=1;;attempt++){
             ct.ThrowIfCancellationRequested();
             try{
                 plan=direct??await ComposeDocument(intent,name,ct,feedback);
+                if(direct==null&&!tried.Add(JsonSerializer.Serialize(plan.changes)))throw BadChange("Повторено предложение. Използвай друг подход.");
                 ct.ThrowIfCancellationRequested();
                 if(plan.title==null||plan.changes==null||plan.changes.Count is <1 or >500||
                    plan.changes.Any(c=>c==null||c.text==null||c.at==null||!Operations(ext,edit).Contains(c.op))||
@@ -110,14 +117,16 @@ partial class Pilot {
                 status.Text="Проверявам документа преди запис…";
                 using var data=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new WriteJob(bytes,plan,task)));
                 result=await RunDocumentWorker(data,ext,true,ct);
+                if(direct==null&&(inFileWorkflow||InAuto&&agentSettings.ReviewServer!=""))
+                    await CheckCoverage(reviewer,ext,task,plan,ct);
                 if(ext==".docx"&&edit&&direct==null){
                     status.Text="Сверявам редакцията със задачата…";
-                    await ReviewWordEdit(name,task,plan,result.Output!,ct);
+                    await ReviewWordEdit(reviewer,task,plan,result.Output!,ct);
                 }
                 if(direct==null&&Prose(ext)&&System.Text.RegularExpressions.Regex.IsMatch(written,@"\p{L}{2,}[\s,]+\p{L}{2,}")){
                     status.Text="Проверявам езика, правописа и граматиката…";
                     try{
-                        languageNote=await Proofread(name,written,task,ct);
+                        languageNote=await Proofread(reviewer,written,task,ct);
                         if(written.Length>4800)languageNote+=" Проверен е откъс от първите 4800 знака.";
                     }catch(Exception ex)when(ex is not OperationCanceledException){
                         languageNote="Моделът не завърши езиковата проверка. Прегледай текста преди запис.";
@@ -127,10 +136,15 @@ partial class Pilot {
                 break;
             }catch(InvalidDataException ex)when(direct==null&&attempt<3){
                 feedback=Clip(ex.Message,250);
+                rejected.Add(name);
+                if(InAuto&&profiles.Where(p=>p.Text&&!rejected.Contains(p.Id)).OrderByDescending(p=>p.Id==reviewer).ThenByDescending(p=>p.Score(Job.Reviewer)).FirstOrDefault() is {} alt){
+                    name=alt.Id;Say("LocalPilot","Продължавам от оригинала с "+name,step:true);
+                }else if(feedback.StartsWith("Повторено"))throw BadChange("Спрях повторението. Последното проверено копие е запазено.");
                 Say("LocalPilot",$"Поправям предложението за {ext.TrimStart('.').ToUpperInvariant()} · {attempt+1}/3 · {feedback}",step:true);
             }
         }
         await SaveDocumentCopy(ext,question,plan,path,result,languageNote,ct);
+        if(direct==null&&lastSavedFile!=null)RememberWriter(ext,name);
     }
     async Task SaveDocumentCopy(string ext,string question,DocPlan plan,string? path,ReadResult result,string languageNote,CancellationToken ct){
         bool edit=path!=null;
@@ -147,21 +161,35 @@ partial class Pilot {
             preview="Езикова проверка • "+languageNote.Trim()+"\r\n\r\n"+preview;
             Say("LocalPilot","Езикова проверка • "+languageNote.Trim(),step:true);
         }
-        if(!AskUser(Notice.Write,edit?"Да запиша ли ново копие?":"Да създам ли файла?",info,"Запази",destination,preview)){
+        if(Observing)throw BadChange("Режим „Наблюдение“ не разрешава запис.");
+        if(versionSource==null&&!AutoCopy(ext,plan)&&!AskUser(Notice.Write,edit?"Да запиша ли ново копие?":"Да създам ли файла?",info,"Запази",destination,preview)){
             Say("LocalPilot","Отказано. Няма записан файл.");if(input.TextLength==0)input.Text=question;return;
         }
         ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(WrittenFolder);
-        await using(var file=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-            try{await file.WriteAsync(result.Output!,ct);await file.FlushAsync(ct);}
+        await using(var file=new FileStream(destination,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){
+            try{
+                await file.WriteAsync(result.Output!,ct);await file.FlushAsync(ct);
+                file.Position=0;
+                var hash=await System.Security.Cryptography.SHA256.HashDataAsync(file,ct);
+                if(!hash.SequenceEqual(System.Security.Cryptography.SHA256.HashData(result.Output!)))throw BadChange("Записът не съвпада с проверения файл.");
+            }
             catch{file.Close();File.Delete(destination);throw;}
         }
+        lastSavedFile=destination;
+        try{
+            string? parent=path??versionSource;
+            if(parent==null&&documents.Count==1&&plan.changes is [{op:"tool",at:"rotate" or "resize" or "crop" or "pages"}])
+                parent=documents[0].FileName;
+            TrackFileVersion(destination,parent,result.Output!);
+        }catch(Exception ex){Diagnostics.Error("file.version",ex);Say("LocalPilot","Копието е записано, но историята на версиите е недостъпна.");}
         var prompt=question+(documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name)));
         replayedDocument=null;documents.Clear();documents.Add(new(destination));RefreshDocuments();
         string message=(edit?"Записах ново копие":"Създадох файл")+" • **"+Path.GetFileName(destination)+"**\n\n"+
             "Отвори новия файл от бутона по-долу. Следващите промени ще са върху него."+
             (reflow?"\n\n"+info:"")+(ext==".xlsx"?"\n\nExcel ще преизчисли формулите при отваряне.":"");
         Say("LocalPilot",message,document:destination);
+        if(filePane is {IsDisposed:false}&&!driving&&!building)try{ShowFilePane(destination,false);}catch(Exception e){Diagnostics.Error("file.preview",e);}
         history.Add(new("user",prompt));history.Add(new("assistant",message,Document:destination));Persist();
     }
 }

@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 partial class Pilot {
     static bool Writable(string ext)=>Plain(ext)||ext is ".docx" or ".xlsx" or ".pdf" or ".pptx";
     static byte[] RenderDocument(string ext,WriteJob job){
-        var (source,plan,request,files)=job;
+        var (source,plan,request,files,_)=job;
         if(files!=null)return RunFileTool(ext,plan.changes.Single(),files);
         if(!Writable(ext)||source?.Length>FileLimit)throw BadChange("Невалиден файл.");
         if(Plain(ext))return WritePlain(ext,source,plan);
@@ -46,7 +46,7 @@ partial class Pilot {
     }
     WriteIntent? DocumentIntent(string value){
         string q=value.Trim();
-        if(ToolIntent(q) is {} tool)return tool;
+        if(ToolIntent(NormalizeStep(q)) is {} tool)return tool;
         var command=Regex.Match(q,@"(?i)^/(word|docx|excel|xlsx|pdf|pptx|powerpoint|doc|markdown|python|javascript|"+PlainFormats+@")\b\s*");
         string task=q[command.Length..].Trim();
         if(!command.Success&&Regex.IsMatch(task,@"(?i)^(направи|създай|напиши) (ми )?(програма|приложение|скрипт|код)\b"))return null;

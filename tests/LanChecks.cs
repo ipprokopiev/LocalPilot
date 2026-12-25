@@ -62,6 +62,13 @@ partial class Pilot{
                     Check(!string.IsNullOrWhiteSpace(answer),"real model reply "+Clip(answer,45));
                 }
                 await form.ActivateServer(new(HomeOllama),ServerSettings().Recent);
+                if(id!=null){
+                    using var target=OllamaHttp(lan);
+                    using var watchdog=new CancellationTokenSource(150000);
+                    var review=await CoverageQuery(id,"Формат .txt. Задача: напиши Здравей. Съдържание: Здравей",watchdog.Token,target);
+                    Console.WriteLine("Review result "+review+" main="+api.BaseAddress+" local="+(api==homeClient));
+                    Check(System.Text.Json.Nodes.JsonNode.Parse(review)?["missing"]?.AsArray().Count==0&&api==homeClient,"review on simulated LAN without switching main server");
+                }
                 Check(!OnLan&&form.mapFile==localMap&&api==homeClient&&ServerSettings().Active==HomeOllama,"back to local");
             }catch(Exception e){failure=e;}finally{form.Close();}
         };

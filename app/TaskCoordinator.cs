@@ -58,8 +58,10 @@ partial class Pilot
     async Task RunCore(string? search = null, string? sources = null)
     {
         if (active != null) { Diagnostics.StopRequested(); active.Cancel(); return; }
+        if(Observing && (resuming||search==null&&BlockedInObserve(input.Text))){Say("LocalPilot","Режим „Наблюдение“ • разрешени са въпроси и анализ. Смени режима от менюто на агента.");return;}
         if(search==null&&!resuming&&input.Text.Trim().Equals("/files",StringComparison.OrdinalIgnoreCase)){input.Clear();Say("LocalPilot",FileHelp);return;}
         if (search == null && !resuming && PrepareScan()) return;
+        if(search==null&&!resuming&&photo==null&&IsWorkflow(input.Text)){await RunDocuments();return;}
         if(search==null&&!resuming&&photo==null&&documents.Count==0&&RestoreEditTarget(input.Text))return;
         if (search == null && (documents.Count != 0 || !resuming && photo == null && DocumentIntent(input.Text) != null))
         {
@@ -106,6 +108,7 @@ partial class Pilot
         timer.Tick += (_, _) => Progress(); Progress(); timer.Start(); send.Text = "Стоп"; foreach (Control c in new Control[] { skillsKey, pilotWeb, web, strip, keysAttach, removePhoto, agent, model, folder, reset, reload }) c.Enabled = false;
         try
         {
+            if(Observing&&(editing||desktop||newScript!=null||job==Job.Image||WantsExe(question)||CartRequest(question)||IsWebRequest(question)||!split.Panel2Collapsed&&ParseWeb(question)!=null)){Say("LocalPilot","Наблюдение • действието е блокирано.");return;}
             if (desktop) { await DriveDesktop(question, name, ct); return; }
             if (newScript != null) { await CreateScript(question, name, newScript, ct); return; }
             if (editing && resuming && book?.Draft is string draft)
@@ -187,7 +190,7 @@ partial class Pilot
                 }
             }
             if (sources != null) { job = Job.Web; name = SelectForLoad(Pick(Job.Web) ?? name, job); assignedName = name; SyncPicker(); }
-            bool tools = job == Job.PC && sources == null;
+            bool tools = !Observing && job == Job.PC && sources == null;
             bool enrich=sources==null&&!tools&&submittedPhoto==null;
             int capacityHint=UsageRows().LastOrDefault(r=>r.Model==name&&r.Capacity>0)?.Capacity??8192;
             int budget=Math.Clamp(capacityHint*2-3000-question.Length,1600,20000);

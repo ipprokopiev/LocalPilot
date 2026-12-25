@@ -16,10 +16,11 @@ partial class Pilot
     static bool ValidUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.UserInfo == "";
     async void OpenBrowser(string url = "", bool fresh = false)
     {
+        filePane?.Dispose();
         CloseTests();
         Side(true);
         if (fresh && webTabs.Count >= 10) { Inform("Затвори раздел преди да отвориш нов."); return; }
-        if (!fresh && browserForm != null && !browserForm.IsDisposed) { browserForm.Focus(); if (view?.CoreWebView2 != null && url != "") view.Source = new Uri(url); return; }
+        if (!fresh && browserForm != null && !browserForm.IsDisposed) { browserForm.Visible=true;browserForm.BringToFront();browserForm.Focus(); if (view?.CoreWebView2 != null && url != "") view.Source = new Uri(url); return; }
         if (browserForm != null) browserForm.Visible = false;
         var d = browserForm = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Font = F(16), Padding = new(10) };
         split.Panel2.Controls.Add(d);

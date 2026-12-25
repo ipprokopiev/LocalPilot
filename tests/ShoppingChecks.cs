@@ -3,12 +3,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 static class ShoppingChecks {
-    [STAThread] static void Main(){
+    [STAThread] static void Main(string[] args){
+        if(args.Length==2){Pilot.ShopWorker(args[1],args[0]=="--document-write");return;}
         ApplicationConfiguration.Initialize();
         Pilot.TestShopping();
     }
 }
 partial class Pilot {
+    internal static void ShopWorker(string ext,bool write)=>DocumentWorker(ext,write);
     internal static void TestShopping(){
         const string example="/web влез в shop.test и добави  5 броя в количката най-евтиния бял PLA филамент";
         if(!CartRequest(example)||CartRequest("не добавяй в количката")||!CartRequest("Добави 1 бр. чай в кошницата")||
@@ -69,6 +71,18 @@ partial class Pilot {
                     }
                 };
                 clock.Start();
+                f.SetAutonomy(Autonomy.Copies);
+                f.input.Text="Влез в shop.test, намери всички бели PLA филаменти, сравни цените, направи Excel таблица и създай Word оферта за най-евтиния с 20% надценка.";
+                await f.Run();
+                var files=f.history.Where(x=>x.Document!=null).Select(x=>x.Document!).ToArray();
+                if(files.Length!=2||f.history.Last().Plan?.Caption!="Готово")throw new Exception(f.log.Text);
+                var grid=ReadGrid(".xlsx",File.ReadAllBytes(files[0]));
+                var output=await ExtractDocument(files[1],ct);
+                if(grid.Count!=4||grid[1][0]!="White PLA filament"||!output.Parts.Any(p=>p.Text.Contains("6.00 EUR"))||
+                    await core.ExecuteScriptAsync("localStorage.qty||null")!="null")throw new Exception(string.Join(" ",output.Parts));
+                Console.WriteLine("PASS chat -> browser -> 3 filtered prices -> Excel -> 20% markup -> Word, cart untouched");
+                f.ClearAttachment();
+                f.SetAutonomy(Autonomy.Standard);
                 await f.DriveWeb(example,"test",ct);
                 Console.WriteLine(f.history.Last());
                 if(prompts!=1||await core.ExecuteScriptAsync("Number(localStorage.qty)")!="6"||f.live?.Final?.Caption!="Готово")throw new Exception("Cart mismatch");

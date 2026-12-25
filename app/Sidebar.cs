@@ -64,6 +64,7 @@ partial class Pilot {
             popup.Items.Add(title,null,(_,_)=>InvokeAction(title));
         }
         popup.Items.Add(new ToolStripSeparator());
+        popup.Items.Add(AutonomyMenu());
         popup.Items.Add(WritingMenu());
         popup.Items.Add(SearchMenu());
         popup.Items.Add("Диагностика и логове…     F12",null,(_,_)=>ShowReport());
