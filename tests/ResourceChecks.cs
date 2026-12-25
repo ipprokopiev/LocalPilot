@@ -78,7 +78,9 @@ partial class Pilot {
                 var l=f.capacity.Load;
                 Console.WriteLine(f.resourceBar.Text+" "+l.Primary);
                 CheckResource(l.Cpu is >=0 and <=100&&l.Total>0&&l.Free>0,"live CPU and RAM sampling");
-                CheckResource(f.resourceBar.Visible&&f.resourceBar.Bottom<=f.usageButton.Top&&f.input.Bottom>0,"separate resource and token bars");
+                CheckResource(f.resourceBar.Visible&&f.usageButton.Visible&&
+                    !f.resourceBar.Bounds.IntersectsWith(f.usageButton.Bounds)&&
+                    f.resourceBar.Parent!.ClientRectangle.Contains(f.resourceBar.Bounds)&&f.input.Bottom>0,"separate resource and token bars");
                 CheckResource(f.profiles.Any(p=>p.Bytes>0),"Ollama model sizes");
                 using var timer=new System.Windows.Forms.Timer{Interval=700};
                 bool shown=false;

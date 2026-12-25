@@ -42,7 +42,7 @@ partial class Pilot
     {
         if (watchStop != null || IsDisposed || active != null || scheduleStop != null || OwnedForms.Length != 0) return;
         var options = contextOptions;
-        var model = VectorModel;
+        var model = OnLan ? null : VectorModel;
         if (options.Folders.Length == 0 && (!options.Automatic || model == null || !File.Exists(Path.Combine(root, "knowledge.db")))) return;
         using var stop = new CancellationTokenSource();
         watchStop = stop;

@@ -97,7 +97,7 @@ partial class Pilot
         if (InAuto) picker.TagText = assignedName ?? "По задача";
         else if (raw.Length > 0 && !profiles.Any(p => p.Id == raw)) picker.TagText = "Липсва";
         picker.Enabled = model.Enabled && model.Items.Count > 0;
-        picker.AccessibleName = "Избери модел • " + raw; tips.SetToolTip(picker, InAuto ? assignedName ?? "AUTO • Избор според задачата" : raw); picker.Invalidate();
+        picker.AccessibleName = "Избери модел • " + raw; tips.SetToolTip(picker, (OnLan?"LAN · "+api.BaseAddress+"\n":"")+(InAuto ? assignedName ?? "AUTO • Избор според задачата" : raw)); picker.Invalidate();
     }
     void InitPicker()
     {

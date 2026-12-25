@@ -91,7 +91,10 @@ partial class Pilot {
             if(Environment.TickCount64<nextResident)return;
             nextResident=Environment.TickCount64+15000;
             using var timeout=new CancellationTokenSource(1000);
-            resident=Capacity.Decode(await api.GetFromJsonAsync<JsonObject>("api/ps",timeout.Token));
+            var client=api;
+            var loaded=Capacity.Decode(await client.GetFromJsonAsync<JsonObject>("api/ps",timeout.Token));
+            if(client!=api)return;
+            resident=loaded;
             capacity=capacity with{Running=resident};
             if(!IsDisposed&&!Disposing)refreshResources?.Invoke();
         }catch(Exception e)when(e is OperationCanceledException or HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or IOException){}
@@ -100,7 +103,7 @@ partial class Pilot {
     string SelectForLoad(string requested,Job role){
         var p=profiles.Find(x=>x.Id==requested);
         decision="";
-        if(p==null||p.SD)return requested;
+        if(OnLan||p==null||p.SD)return requested;
         var selected=InAuto?capacity.Choose(p,profiles,role):p;
         if(selected!=p)decision=$"AUTO · {p.Id} → {selected.Id} · ограничена памет";
         if(!capacity.FitsMemory(selected))decision+=(decision==""?"":"\n")+"Възможен недостиг на памет за "+selected.Id+" · прогноза "+MemoryText(Capacity.Estimate(selected));
@@ -125,13 +128,13 @@ partial class Pilot {
             info.Text="Свободна RAM · "+MemoryText(l.Free)+"     Бюджет за нов модел · "+MemoryText(l.Budget)+"\n"+
                 (l.Primary==null?"Няма данни за видеокарта":l.Primary.Name+" · споделена "+MemoryText(l.Primary.Shared))+
                 "\n"+(l.Devices.Length>1?"Други GPU · "+string.Join("   ",l.Devices.Where(x=>x!=l.Primary).Select(g=>g.Name+" "+Percent(g.Busy))):"");
-            policy.Text="AUTO · "+(c.Threads(Environment.ProcessorCount)>0?c.Threads(Environment.ProcessorCount)+" CPU нишки":"нишки по избор на Ollama")+
+            policy.Text=OnLan?"LAN · "+api.BaseAddress+" · CPU и RAM по-горе са на този компютър.":"AUTO · "+(c.Threads(Environment.ProcessorCount)>0?c.Threads(Environment.ProcessorCount)+" CPU нишки":"нишки по избор на Ollama")+
                 " · освобождаване след "+c.IdleSeconds+" сек. без заявки\n"+decision;
             list.BeginUpdate();list.Items.Clear();
             foreach(var p in profiles.Where(p=>!p.SD)){
                 var actual=c.Loaded(p);
                 list.Items.Add(new ListViewItem(new[]{p.Id,p.Bytes==0?"—":MemoryText(Capacity.Estimate(p)),MemoryText(actual?.Size),MemoryText(actual?.Video),
-                    actual!=null?"В паметта":p.Bytes==0||l.Total==0?"Неизвестно":c.FitsMemory(p)?"Вероятно стига":"Риск от недостиг"}){ForeColor=c.FitsMemory(p)?ink:Color.Firebrick});
+                    actual!=null?"В паметта":OnLan?"LAN":p.Bytes==0||l.Total==0?"Неизвестно":c.FitsMemory(p)?"Вероятно стига":"Риск от недостиг"}){ForeColor=c.FitsMemory(p)?ink:Color.Firebrick});
             }
             list.EndUpdate();
         };

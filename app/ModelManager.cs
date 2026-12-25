@@ -33,10 +33,15 @@ partial class Pilot {
         async Task Manage(string id,bool remove){
             if(operation!=null)return;
             if(scanning){StatusLine("Изчакай проверката на моделите.");return;}
+            if(OnLan&&!remove){
+                using var confirm=DialogView(Notice.Info,"Да изтегля ли модела на LAN сървъра?",
+                    "Операцията използва диска и връзката на "+api.BaseAddress!.Authority+".","Изтегли",id);
+                if(confirm.ShowDialog(d)!=DialogResult.OK)return;
+            }
             if(remove){
                 var roles=string.Join(", ",assignments.Where(x=>x.Value==id).Select(x=>TitleOf(x.Key)));
                 using var confirm=DialogView(Notice.Replace,"Да премахна ли модела?",
-                    "Ще го изтрия от локалната Ollama за всички приложения. Ако е избран за чата, ще включа AUTO."+
+                    "Ще го изтрия от "+api.BaseAddress+" за всички приложения. Ако е избран за чата, ще включа AUTO."+
                     (roles==""?"":" Ще върна автоматичния избор за "+roles+"."),"Премахни",id);
                 if(confirm.ShowDialog(d)!=DialogResult.OK)return;
             }
@@ -75,7 +80,7 @@ partial class Pilot {
             }catch(OperationCanceledException){
                 if(!d.IsDisposed)StatusLine(cancel.IsCancellationRequested?"Спряно. За нов опит натисни бутона за инсталиране или обновяване.":"Ollama не отговори навреме. Опитай пак.",true);
             }catch(Exception e){
-                if(!d.IsDisposed)StatusLine(e is HttpRequestException?"Няма връзка с локалната Ollama. Стартирай я и натисни „Обнови“.":e.Message,true);
+                if(!d.IsDisposed)StatusLine(e is HttpRequestException?"Няма връзка с "+api.BaseAddress+". Провери „Сървър“.":e.Message,true);
             }finally{
                 operation=null;
                 if(!d.IsDisposed){
@@ -116,7 +121,8 @@ partial class Pilot {
                 TextLine(size+(selected?"   ·   Избран за чата":discovered.Contains(id)?"   ·   Нов":""),35,335,14,true,selected?blue:muted);
                 TextLine(purpose,65,620,14,false,muted);
                 var assessed=profile??OfferProfile(offers.First(o=>o.Id==id));
-                if(!assessed.SD)TextLine(FitNote(assessed,snapshot),90,620,14,true,snapshot.FitsMemory(assessed)?Color.Teal:Color.Firebrick);
+                if(OnLan&&!assessed.SD)TextLine("LAN · "+api.BaseAddress,90,620,14,true,Color.Teal);
+                else if(!assessed.SD)TextLine(FitNote(assessed,snapshot),90,620,14,true,snapshot.FitsMemory(assessed)?Color.Teal:Color.Firebrick);
                 Button ActionButton(string text,int x,int w,Color color,Color tint){
                     var b=Btn(text);b.SetBounds(x,15,w,38);b.Font=F(14,true);b.ForeColor=color;b.BackColor=tint;
                     b.AccessibleName=text+" "+id;card.Controls.Add(b);return b;
@@ -149,7 +155,7 @@ partial class Pilot {
             field.Width=browse?550:726;query.Width=field.Width-59;
             query.PlaceholderText=browse?"Търси или въведи име от Ollama, например llama3.2:1b":"Търси сред инсталираните модели…";
             add.Visible=browse;
-            if(operation==null)StatusLine(browse?"Размерите са приблизителни. „Инсталирай“ започва изтеглянето веднага.":"Промените в Ollama и изборът за чата влизат в сила веднага.");
+            if(operation==null)StatusLine(OnLan?"LAN · "+api.BaseAddress+" · Промените засягат избрания сървър.":browse?"Размерите са приблизителни. „Инсталирай“ започва изтеглянето веднага.":"Промените в Ollama и изборът за чата влизат в сила веднага.");
             DrawList();
         };
     }

@@ -95,6 +95,8 @@ partial class Pilot {
         }
     }
     static async Task<string> RoutineResult(Routine routine,CancellationToken ct){
+        // Scope the client for the whole async flow, including a concurrent endpoint change.
+        routineApi.Value=OnLan?homeClient:api;
         if(routine.Kind==RoutineType.Reminder)return routine.Text;
         if(routine.Kind==RoutineType.Weather)return await Forecast(routine.Text,0,ct);
         string context="";

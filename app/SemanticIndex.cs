@@ -132,7 +132,7 @@ partial class Pilot
             timeout.CancelAfter(TimeSpan.FromSeconds(35));
             try
             {
-                var filled = await store.FillVectors(model, 48, timeout.Token);
+                var filled = OnLan ? 0 : await store.FillVectors(model, 48, timeout.Token);
                 var semanticHits = await store.Nearest(model, query, timeout.Token);
                 var combined = new List<Evidence>();
                 var names = new Dictionary<string, int>();

@@ -76,13 +76,13 @@ partial class Pilot
         Fill();
         var library = panels[2];
         var automatic = Option(library, "Търси автоматично в базата при чат и създаване на документи", contextOptions.Automatic, 0);
-        ScheduleLabel(library, "Само за локални модели. Текстът и пътищата се пазят без криптиране.", 4, 34, 662, 14);
+        ScheduleLabel(library, OnLan?"LAN · Избраните откъси се изпращат към "+api.BaseAddress:"Само за локални модели. Текстът и пътищата се пазят без криптиране.", 4, 34, 662, 14);
         var models = profiles.Where(x => x.Caps.Contains("embedding")).Select(x => x.Id).ToList();
         if (contextOptions.VectorModel != "" && !models.Contains(contextOptions.VectorModel)) models.Add(contextOptions.VectorModel);
         models.Insert(0, "Само по думи");
         ScheduleLabel(library, "Търсене по смисъл", 4, 79, 209, 16, true);
         var vector = ScheduleChoice(library, models.ToArray(), 215, 79, 449, models.IndexOf(contextOptions.VectorModel));
-        ScheduleLabel(library, "Ако моделът липсва, използвам думи. Инсталиране от Настройки → Каталог.", 4, 111, 667, 14);
+        ScheduleLabel(library, OnLan?"LAN · Търсене по думи и вече изчислени локални вектори.":"Ако моделът липсва, използвам думи. Инсталиране от Настройки → Каталог.", 4, 111, 667, 14);
         ScheduleLabel(library, "Наблюдавани папки", 4, 161, 231, 16, true);
         var include = ScheduleField(library, Btn("+ Папка"), 403, 157, 120);
         var drop = ScheduleField(library, Btn("Спри"), 536, 157, 129);

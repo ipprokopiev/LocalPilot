@@ -116,7 +116,7 @@ partial class Pilot {
         var period=ScheduleChoice(p,intervals,369,100,306,(int)(old?.Repeat??Cadence.Once));
         var label=ScheduleLabel(p,"",0,143,671);
         var prompt=ScheduleField(p,new TextBox{Multiline=true,MaxLength=12000,ScrollBars=ScrollBars.Vertical,Text=old?.Text??initial},1,174,674,95);
-        var models=profiles.Where(x=>x.Text&&!x.SD).Select(x=>x.Id).ToArray();
+        var models=OnLan?(old?.Model is {Length:>0} saved?new[]{saved}:Array.Empty<string>()):profiles.Where(x=>x.Text&&!x.SD).Select(x=>x.Id).ToArray();
         var modelTitle=ScheduleLabel(p,"Локален модел",0,279,320);
         var selection=ScheduleChoice(p,models,1,310,323,Array.IndexOf(models,old?.Model??model.SelectedItem as string));
         if(old?.Model.Length>0&&!models.Contains(old.Model))selection.SelectedIndex=-1;
@@ -142,7 +142,7 @@ partial class Pilot {
                 RoutineType.Extract=>"Извлича текста от избрания файл при всяко изпълнение.",
                 _=>"Инструкция към AI · Само текстов отговор, без управление на компютъра"
             };
-            warning.Text="";
+            warning.Text=OnLan&&selection.Visible?"Графикът използва този компютър. Смени сървъра на локален за избор на модел.":"";
         }
         kind.SelectedIndexChanged+=(_,_)=>{if(Kind()==RoutineType.Weather)prompt.Clear();SyncKind();};SyncKind();
         var cancel=ScheduleField(d,Btn("Отказ"),423,d.Height-60,128,40);cancel.DialogResult=DialogResult.Cancel;

@@ -143,7 +143,7 @@ partial class Pilot
             footer.Height = row ? 32 : 55;
             contextKey.SetBounds(0,1,128,27);
             usageButton.SetBounds(131, 1, Math.Max(1,(row ? w * 55 / 100 : w)-131), 26);
-            resourceBar.SetBounds(row ? usageButton.Right : 0, row ? 1 : 27, row ? w - usageButton.Width : w, 26);
+            resourceBar.SetBounds(row ? usageButton.Right : 0, row ? 1 : 27, row ? w - usageButton.Right : w, 26);
         }
         footer.Resize += (_, _) => Arrange(); Arrange();
     }

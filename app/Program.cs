@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 partial class Pilot:Form{
- static HttpClient api=new(){BaseAddress=new("http://127.0.0.1:11434/"),Timeout=TimeSpan.FromMinutes(10)};
  static Color bg=Color.FromArgb(22,25,34),panel=Color.FromArgb(36,41,54),mint=Color.FromArgb(121,230,193);
  RichTextBox log=new(){Dock=DockStyle.Fill,ReadOnly=true,BackColor=bg,BorderStyle=BorderStyle.None,ForeColor=Color.WhiteSmoke,DetectUrls=false};
  TextBox input=new(){Dock=DockStyle.Fill,Multiline=true,PlaceholderText="Напиши съобщение…    Enter за изпращане",BackColor=panel,ForeColor=Color.White,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical};
@@ -161,12 +160,12 @@ partial class Pilot:Form{
  if(args.Contains("--preview")){using var f=new Pilot();f.Show();for(int i=0;i<60;i++){Application.DoEvents();Thread.Sleep(10);}File.WriteAllText("model.txt",f.model.Text);void Snap(string n){using var bmp=new Bitmap(f.Width,f.Height);f.DrawToBitmap(bmp,new Rectangle(0,0,f.Width,f.Height));bmp.Save(n+".png");}Snap("home");f.picker.PerformClick();Application.DoEvents();if(f.modelsMenu.Items.Count>1)f.modelsMenu.Items[1].PerformClick();f.modelsMenu.Close();Application.DoEvents();using(var crop=new Bitmap(252,44)){f.picker.DrawToBitmap(crop,f.picker.ClientRectangle);crop.Save("picker.png");}File.WriteAllText("selected.txt",f.model.Text);f.picker.PerformClick();Application.DoEvents();var menu=f.modelsMenu;using(var shot=new Bitmap(Math.Max(252,menu.Width),menu.Height+48)){using(var g=Graphics.FromImage(shot))g.Clear(Color.White);f.picker.DrawToBitmap(shot,f.picker.ClientRectangle);menu.DrawToBitmap(shot,new Rectangle(0,48,menu.Width,menu.Height));shot.Save("menu.png");}menu.Close();f.Size=f.MinimumSize;f.Say("ТИ","Здравей!");f.Say("LocalPilot","Как мога да помогна?");Application.DoEvents();Snap("chat");return;}
  using var diagnostics=new Diagnostics();
  try{
- using var appWindow=new Pilot();if(args is ["--project",var startProject]&&PilotProject(startProject)){appWindow.ClearChat();appWindow.TrackFolder(startProject);appWindow.OpenBook(appWindow.book!);}appWindow.EnableUpdates();Application.Run(appWindow);
+ LoadServer();using var appWindow=new Pilot();if(args is ["--project",var startProject]&&PilotProject(startProject)){appWindow.ClearChat();appWindow.TrackFolder(startProject);appWindow.OpenBook(appWindow.book!);}appWindow.EnableUpdates();Application.Run(appWindow);
  }catch(Exception e){Diagnostics.Error("fatal",e);throw;}
  }
  public Pilot(){
  Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);LayoutUI();
- LoadAgents();InitResources();InitAssignments();Shown+=async(_,_)=>{await Task.WhenAll(BuildFeed(),LoadModels());if(!IsDisposed)detect.Start();}; reload.Click+=async(_,_)=>await LoadModels();
+ ShowEndpoint();LoadAgents();InitResources();InitAssignments();Shown+=async(_,_)=>{await Task.WhenAll(BuildFeed(),LoadModels());if(!IsDisposed)detect.Start();}; reload.Click+=async(_,_)=>await LoadModels();
  reset.Click+=(_,_)=>{Detach();RefreshThreads();};
  folder.Click+=(_,_)=>ChooseProject();
  send.Click+=async(_,_)=>await Run();
@@ -189,7 +188,7 @@ partial class Pilot:Form{
  var label=a switch{"read"=>"Прочит и изпращане към модела","write"=>File.Exists(path)?"ЗАМЯНА на съществуващ файл":"Нов файл","list"=>"Списък с файлове към модела","folder"=>"Отваряне на папката","calculator"=>"Калкулатор","notepad"=>"Бележник",_=>throw new Exception(a)};
  bool replace=label.StartsWith("ЗАМЯНА");
  var title=a switch{"write"=>replace?"Да заменя ли файла?":"Да запазя ли новия файл?","read"=>"Да прочета ли файла?","list"=>"Да прегледам ли папката?","folder"=>"Да отворя ли папката?",_=>"Да отворя ли "+label+"?"};
- var description=a switch{"write"=>replace?"Новият код ще замени текущото съдържание на файла.":"Прегледай съдържанието, преди да го запазиш.","list"=>"Моделът ще получи имената на до 100 файла.","read"=>"Съдържанието ще бъде изпратено към локалния модел.",_=>"Разрешението важи само за това действие."};
+ var description=a switch{"write"=>replace?"Новият код ще замени текущото съдържание на файла.":"Прегледай съдържанието, преди да го запазиш.","list"=>"Моделът ще получи имената на до 100 файла.","read"=>"Съдържанието ще бъде изпратено към избрания модел.",_=>"Разрешението важи само за това действие."};
  if(!AskUser(replace?Notice.Replace:a=="write"?Notice.Write:Notice.Access,title,description,replace?"Замени файла":a=="write"?"Запази файла":"Разреши веднъж",a is "calculator" or "notepad"?"":path,a=="write"?content:null))return null;
  if(a=="list")return string.Join("\n",Directory.EnumerateFiles(dir).Take(100).Select(Path.GetFileName));
  if(a=="read"){if(new FileInfo(path).Length>40000)throw new Exception("Файлът е над 40 KB.");return File.ReadAllText(path);}

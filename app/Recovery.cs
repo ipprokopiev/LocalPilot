@@ -33,10 +33,10 @@ partial class Pilot {
         public void Dispose()=>slot.Value=before;
         public void Tell(string text)=>notify(text);
         public void Configure(JsonObject body){
-            if(choices.Length>0&&resources!=null)resources().Configure(body,Environment.ProcessorCount);
+            if(!OnLan&&choices.Length>0&&resources!=null)resources().Configure(body,Environment.ProcessorCount);
         }
         public string Fit(string id,bool images){
-            if(resources==null||choices.FirstOrDefault(x=>x.Id==id) is not {} p)return id;
+            if(OnLan||resources==null||choices.FirstOrDefault(x=>x.Id==id) is not {} p)return id;
             var load=resources();
             var selected=load.Choose(p,choices.Where(x=>!failed.Contains(x.Id)&&(available==null||available.Contains(x.Id))),images?Job.Vision:job);
             Diagnostics.ResourceChoice(load.Load,selected!=p,load.Threads(Environment.ProcessorCount));
