@@ -66,9 +66,9 @@ partial class Pilot {
         string? path=edit?documents[0].FileName:null;
         using var original=path==null?null:new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         if(original?.Length>FileLimit)throw BadChange("Файлът е над 25 MB.");
-        if(edit&&direct==null&&ext==".docx"&&!WantsVat(task)&&System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)валидност|срок"))
+        if(edit&&direct==null&&ext==".docx"&&DocumentLanguage(task)=="bg"&&!WantsVat(task)&&System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)валидност|срок"))
             direct=ChangeValidity(await ExtractDocument(path!,ct),task);
-        if(edit&&direct==null&&ext==".docx"&&WantsVat(task)){
+        if(edit&&direct==null&&ext==".docx"&&DocumentLanguage(task)=="bg"&&WantsVat(task)){
             var dataSet=await ExtractDocument(path!,ct);
             var rate=VatRate(task)??VatRate(string.Join("\n",dataSet.Parts.Select(p=>p.Text)))??ChooseRate();
             if(rate==null){input.Text=question;Say("LocalPilot","Отказано. Няма записан файл.");return;}
@@ -82,7 +82,7 @@ partial class Pilot {
         if(original!=null){bytes=new byte[original.Length];await original.ReadExactlyAsync(bytes,ct);}
         DocPlan plan;
         ReadResult result;
-        string feedback="";
+        string feedback="",languageNote="";
         for(int attempt=1;;attempt++){
             ct.ThrowIfCancellationRequested();
             try{
@@ -96,6 +96,9 @@ partial class Pilot {
                     !System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)в таблицата|от таблицата|във? ред|клетка|без таблица"))
                     throw BadChange("Моделът не предложи действителна таблица. Не съм записал непълна редакция.");
                 if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
+                string written=WrittenText(plan,edit);
+                languageNote=LanguageIssue(written,task);
+                if(direct==null&&languageNote!="")throw BadChange(languageNote);
                 status.Text="Проверявам документа преди запис…";
                 using var data=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new WriteJob(bytes,plan,task)));
                 result=await RunDocumentWorker(data,ext,true,ct);
@@ -103,11 +106,20 @@ partial class Pilot {
                     status.Text="Сверявам редакцията със задачата…";
                     await ReviewWordEdit(name,task,plan,result.Output!,ct);
                 }
+                if(direct==null&&System.Text.RegularExpressions.Regex.IsMatch(written,@"\p{L}{2,}[\s,]+\p{L}{2,}")){
+                    status.Text="Проверявам езика, правописа и граматиката…";
+                    try{
+                        languageNote=await Proofread(name,written,task,ct);
+                        if(written.Length>4800)languageNote+=" Проверен е откъс от първите 4800 знака.";
+                    }catch(Exception ex)when(ex is not OperationCanceledException){
+                        languageNote="Моделът не завърши езиковата проверка. Прегледай текста преди запис.";
+                    }
+                }
                 ct.ThrowIfCancellationRequested();
                 break;
-            }catch(InvalidDataException ex)when(direct==null&&ext==".docx"&&attempt<3){
+            }catch(InvalidDataException ex)when(direct==null&&attempt<3){
                 feedback=Clip(ex.Message,250);
-                Say("LocalPilot",$"Поправям предложението за Word · {attempt+1}/3 · {feedback}",step:true);
+                Say("LocalPilot",$"Поправям предложението за {ext.TrimStart('.').ToUpperInvariant()} · {attempt+1}/3 · {feedback}",step:true);
             }
         }
         string title=edit?Path.GetFileNameWithoutExtension(path)!:plan.title;
@@ -119,6 +131,10 @@ partial class Pilot {
         string info=reflow?"Засегнатите PDF страници се създават наново само от текст. Губят снимки и оформление. Не използвай за заличаване на поверителни данни.":
             edit?"Оригиналът остава непроменен. Провери предложените промени.":"Провери съдържанието на новия файл.";
         var preview=(edit?"Източник • "+Path.GetFileName(path):"Заглавие • "+plan.title)+"\r\n\r\n"+string.Join("\r\n\r\n",plan.changes.Select(DescribeChange));
+        if(languageNote!=""){
+            preview="Езикова проверка • "+languageNote.Trim()+"\r\n\r\n"+preview;
+            Say("LocalPilot","Езикова проверка • "+languageNote.Trim(),step:true);
+        }
         if(!AskUser(Notice.Write,edit?"Да запиша ли ново копие?":"Да създам ли файла?",info,"Запази",destination,preview)){
             Say("LocalPilot","Отказано. Няма записан файл.");if(input.TextLength==0)input.Text=question;return;
         }

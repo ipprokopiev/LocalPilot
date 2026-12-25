@@ -110,13 +110,13 @@ partial class Pilot {
         string Normalize(string s)=>Regex.Replace(s.Trim(),@"\s+"," ");
         string normalized=Normalize(text);
         if(string.IsNullOrWhiteSpace(text))throw BadChange("Празен документ.");
-        if(fresh&&task.Contains("оферт",StringComparison.OrdinalIgnoreCase)&&ReadNetOffer(task) is {} expected){
+        if(fresh&&DocumentLanguage(task)=="bg"&&task.Contains("оферт",StringComparison.OrdinalIgnoreCase)&&ReadNetOffer(task) is {} expected){
             if(OfferProduct(task) is {Length:>0} product&&!text.Contains(product,StringComparison.OrdinalIgnoreCase))
                 throw BadChange("Запази точното наименование: "+product);
             var actual=ReadNetOffer(text,Regex.IsMatch(task,@"(?i)общ\w* сум"));
             if(actual!=expected)throw BadChange($"Провери количеството {expected.Count} броя, цената {expected.Unit} {expected.Currency} без ДДС и общата сума {expected.Total} {expected.Currency}. Използвай отделни редове.");
         }
-        string duration=RequestedDuration(task);
+        string duration=DocumentLanguage(task)=="bg"?RequestedDuration(task):"";
         if(duration!=""&&!Regex.IsMatch(text,@"(?i)(?:валидн\w*|срок\w*)[^\d]{0,60}"+Regex.Escape(duration)+@"\b"))
             throw BadChange("Липсва поисканият срок "+duration+".");
         foreach(var change in plan.changes){

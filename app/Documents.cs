@@ -181,7 +181,7 @@ partial class Pilot {
         bool find=knowledge!=null?direct:scan||intent?.Direct!=null||intent?.TaskText==""||question.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||question.Equals("/stats",StringComparison.OrdinalIgnoreCase);
         var job=Job.Summary;
         var id=find?"Търсене":Pick(job);
-        if(id==null&&intent is {Edit:true,Ext:".docx"}&&WantsTable(intent.TaskText)&&WantsVat(intent.TaskText)){
+        if(id==null&&intent is {Edit:true,Ext:".docx"}&&DocumentLanguage(intent.TaskText)=="bg"&&WantsTable(intent.TaskText)&&WantsVat(intent.TaskText)){
             id="Изчисление";find=true;
         }
         if(id==null){Inform(Unavailable(job));return;}

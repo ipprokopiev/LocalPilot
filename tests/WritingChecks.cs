@@ -56,6 +56,16 @@ partial class Pilot {
                     CheckWritten(parsed.Parts.Any(p=>p.Text.Contains(expected)),message+" "+string.Join(" ",parsed.Parts.Select(p=>p.Text)).Substring(0,Math.Min(40,parsed.Parts[0].Text.Length)));
                     return path;
                 }
+                const string bulgarian="Създай документ за клиента";
+                CheckWritten(LanguageIssue("бял SUNLU PLA филament",bulgarian).Contains("филament"),"mixed alphabets");
+                CheckWritten(LanguageIssue("SUNLU PLA High-Speed White 1,75 mm\nБял филамент • https://пример.bg/PLA",bulgarian)=="","brands, units and URL");
+                CheckWritten(LanguageIssue("This is the final offer.",bulgarian)!="","English in Bulgarian");
+                CheckWritten(LanguageIssue("Общая сумма заказа",bulgarian)!="","Russian in Bulgarian");
+                CheckWritten(LanguageIssue("Валидноста на офертата",bulgarian)!="","Bulgarian spelling");
+                CheckWritten(LanguageIssue("This is the final offer.","Създай оферта на английски")=="","explicit English");
+                CheckWritten(LanguageIssue("Това е офертата.","Създай оферта на английски")!="","wrong translation");
+                CheckWritten(LanguageIssue("Това е офертата.\nThis is the offer.","Двуезична оферта")=="","bilingual");
+                CheckWritten(WrittenText(new("X",[new("formula","B2","=SUM(A1:A5)"),new("replace","филament","филамент")]),true)=="филамент","exclude selectors and formulas");
                 const string request="направи офертата в таблица сметни цена с ДДС и валидност на офертата 7 дни";
                 var fixedOffer=ReconcileOffer(new("Кратка оферта",[new("paragraph","","Обща сума: 900 евро"),new("paragraph","","Гаранция: 10 години")]),
                     "Създай Word файл с оферта за 100 броя бял SUNLU PLA филамент на цена 10 евро за брой без ДДС. Посочи количеството, единичната цена и общата сума на отделни редове.");
