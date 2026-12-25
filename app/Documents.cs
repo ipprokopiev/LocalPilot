@@ -79,7 +79,9 @@ partial class Pilot {
         tips.SetToolTip(documentStrip,string.Join("\n",documents.Select(x=>x.Name))+"\nНатисни за OCR, търсене и премахване.");
         input.PlaceholderText="Опиши промяна, задай въпрос или натисни Enter за обобщение…";
     }
+    string? replayedDocument;
     void ClearDocuments(){
+        replayedDocument=null;
         documents.Clear();RefreshDocuments();
     }
     void AttachFiles(string[] paths){
@@ -179,6 +181,9 @@ partial class Pilot {
         bool find=knowledge!=null?direct:scan||intent?.Direct!=null||intent?.TaskText==""||question.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||question.Equals("/stats",StringComparison.OrdinalIgnoreCase);
         var job=Job.Summary;
         var id=find?"Търсене":Pick(job);
+        if(id==null&&intent is {Edit:true,Ext:".docx"}&&WantsTable(intent.TaskText)&&WantsVat(intent.TaskText)){
+            id="Изчисление";find=true;
+        }
         if(id==null){Inform(Unavailable(job));return;}
         var name=find?id:SelectForLoad(id,job);
         using var usage=new UsageScope(this);

@@ -57,6 +57,34 @@ partial class Pilot {
                     return path;
                 }
                 const string request="направи офертата в таблица сметни цена с ДДС и валидност на офертата 7 дни";
+                var fixedOffer=ReconcileOffer(new("Кратка оферта",[new("paragraph","","Обща сума: 900 евро"),new("paragraph","","Гаранция: 10 години")]),
+                    "Създай Word файл с оферта за 100 броя бял SUNLU PLA филамент на цена 10 евро за брой без ДДС. Посочи количеството, единичната цена и общата сума на отделни редове.");
+                CheckWritten(fixedOffer.title.Contains("бял SUNLU PLA филамент")&&!fixedOffer.changes.Any(c=>c.text.Contains("Гаранция"))&&fixedOffer.changes.Any(c=>c.text.Contains("1000 евро")),"preserve item and repair arithmetic");
+                var prose=new DocData([new("абзац 1","100 броя бял SUNLU PLA филамент на цена 10 евро за брой без ДДС"),
+                    new("абзац 2","Обща сума: 1000,00 евро.")],[]);
+                var price=ProseOffer(prose,request,20)!.changes.Single().text;
+                CheckWritten(price.Contains("1 200,00 евро")&&price.Contains("12,00 евро")&&price.Contains("7 дни"),"prose price calculation");
+                try{
+                    ReadNetOffer("100 броя на цена 10 евро без ДДС. Обща сума 900 евро");
+                    throw new Exception("bad total accepted");
+                }catch(InvalidDataException){CheckWritten(true,"incorrect total rejected");}
+                try{
+                    RenderDocument(".docx",new(null,new("Срок",[new("paragraph","","Валидност 30 дни")]),"валидност 7 дни"));
+                    throw new Exception("wrong duration accepted");
+                }catch(InvalidDataException){CheckWritten(true,"incorrect duration rejected");}
+                async Task ReopenOffer(string file){
+                    var chat="test-"+Guid.NewGuid().ToString("N")+".json";
+                    LocalStore.Write(Path.Combine(form.archive,chat),form.history);
+                    form.ClearChat();form.SwitchThread(chat);
+                    CheckWritten(form.documents.Count==0&&form.replayedDocument==file,"last document restored");
+                    CheckWritten(!form.RestoreEditTarget("Каква е цената?")&&form.documents.Count==0,"ordinary question");
+                    var updated=await Send(request,"1 200,00 евро");
+                    CheckWritten(updated!=file&&form.documents.Single().FileName==updated,"edit after reopening");
+                    form.ClearChat();
+                    CheckWritten(form.replayedDocument==null,"new chat isolated");
+                }
+                var start=await Send("/word текст: Оферта\nКоличество: 100 броя\nЦена без ДДС: 10 евро\nОбща сума без ДДС: 1000 евро","100");
+                await ReopenOffer(start);
                 string source=Path.Combine(root,"Offer.docx");
                 var provided=Environment.GetEnvironmentVariable("LP_TEST_OFFER");
                 if(provided!=null)File.Copy(provided,source);
@@ -115,7 +143,8 @@ partial class Pilot {
                 if(Environment.GetEnvironmentVariable("LP_TEST_MODEL") is string model){
                     form.model.SelectedItem=model;
                     CheckWritten(form.Pick(Job.Summary)==model,"real model selected");
-                    await Send("Създай Word документ за София с един кратък абзац. Включи думата София.","София");
+                    var generated=await Send("Създай Word файл с оферта за 100 броя бял SUNLU PLA филамент на цена 10 евро за брой без ДДС. Посочи количеството, единичната цена и общата сума на отделни редове.","100");
+                    await ReopenOffer(generated);
                 }
             }catch(Exception e){error=e;}finally{form.Close();}
         };

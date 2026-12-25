@@ -4,7 +4,7 @@ using System.Text.Json;
 
 partial class Pilot {
     sealed record ReadResult(DocData? Data,string? Error,byte[]? Output=null);
-    sealed record WriteJob(byte[]? Source,DocPlan Plan);
+    sealed record WriteJob(byte[]? Source,DocPlan Plan,string Request="");
     static void DocumentWorker(string ext,bool write=false){
         ReadResult result;
         try{

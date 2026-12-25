@@ -84,7 +84,7 @@ partial class Pilot:Form{
  string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"LocalPilot");
  
  record Turn(string role,string content,Snapshot? Plan=null,string? BuiltExe=null,string? Document=null,bool KnowledgeOnly=false,string? MemoryScope=null);
- void Replay(Turn t){if(t.Plan!=null)Post(new{kind="plan",key=Guid.NewGuid().ToString("N"),plan=t.Plan,done=true});Say(t.role=="user"?"ТИ":"LocalPilot",t.content,exe:TurnExe(t),document:t.Document);}
+ void Replay(Turn t){if(t.role=="assistant"&&t.Document!=null)replayedDocument=t.Document;if(t.Plan!=null)Post(new{kind="plan",key=Guid.NewGuid().ToString("N"),plan=t.Plan,done=true});Say(t.role=="user"?"ТИ":"LocalPilot",t.content,exe:TurnExe(t),document:t.Document);}
  string? photo;
  FlowLayoutPanel strip=new(){Dock=DockStyle.Bottom,Height=54,AutoScroll=true,WrapContents=false};
  CheckBox save=new(){Text="Пази чата",AutoSize=true,Checked=true};

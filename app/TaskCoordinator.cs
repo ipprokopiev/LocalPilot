@@ -59,6 +59,7 @@ partial class Pilot
     {
         if (active != null) { Diagnostics.StopRequested(); active.Cancel(); return; }
         if (search == null && !resuming && PrepareScan()) return;
+        if(search==null&&!resuming&&photo==null&&documents.Count==0&&RestoreEditTarget(input.Text))return;
         if (search == null && (documents.Count != 0 || !resuming && photo == null && DocumentIntent(input.Text) != null))
         {
             if (resuming) { Inform("Махни документите преди продължаване на задачата."); return; }

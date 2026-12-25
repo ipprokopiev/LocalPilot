@@ -10,6 +10,23 @@ partial class Pilot {
                 &&Writable(Path.GetExtension(path))&&File.Exists(path)&&!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
         }catch{return false;}
     }
+    bool RestoreEditTarget(string text){
+        if(replayedDocument is not {} path || current==null || Path.GetDirectoryName(current)!=archive ||
+            history.LastOrDefault(t=>t.role=="assistant"&&t.Document!=null)?.Document!=path)return false;
+        string q=text.Trim();
+        bool explicitEdit=q.StartsWith("/doc ",StringComparison.OrdinalIgnoreCase);
+        if(!explicitEdit&&(!AttachedRevision(q)||DocumentIntent(q) is {Edit:false}||
+            !System.Text.RegularExpressions.Regex.IsMatch(q,@"(?i)\b(?:оферт\w*|таблиц\w*|документ\w*|файл\w*|абзац\w*|страниц\w*|слайд\w*|клетк\w*|текст\w*|цен\w*|валидност\w*|ДДС|го|я)\b|^(?:замени|смени|редактирай|форматирай|преработи|съкрати)\b")||
+            System.Text.RegularExpressions.Regex.IsMatch(q,@"(?i)\b(?:програма\w*|код\w*|приложение\w*|сайт\w*|нов[ао]? (?:файл|документ|оферта|презентация))\b")))return false;
+        try{
+            if(!WrittenFile(path)||Linked(WrittenFolder)||new FileInfo(path).Length>FileLimit)
+                throw BadChange("Последният документ е преместен или недостъпен. Прикачи правилния файл.");
+            documents.Add(new(path));
+            RefreshDocuments();
+            replayedDocument=null;
+            return false;
+        }catch(Exception e){Say("LocalPilot",e.Message);return true;}
+    }
     void DocumentAction(string command,string token){
         if(!docActions.TryGetValue(token,out var path))return;
         try{
@@ -55,19 +72,44 @@ partial class Pilot {
             var dataSet=await ExtractDocument(path!,ct);
             var rate=VatRate(task)??VatRate(string.Join("\n",dataSet.Parts.Select(p=>p.Text)))??ChooseRate();
             if(rate==null){input.Text=question;Say("LocalPilot","Отказано. Няма записан файл.");return;}
-            if(WantsTable(task))direct=PriceTable(dataSet,task,rate.Value);
+            if(WantsTable(task)){
+                direct=PriceTable(dataSet,task,rate.Value)??ProseOffer(dataSet,task,rate.Value);
+                if(direct==null)throw BadChange("Не мога да потвърдя еднозначно сумите. Посочи отделно количеството, единичната цена и общата сума без ДДС за една позиция.");
+            }
             intent=intent with{TaskText=task+"\nИзползвай ставка ДДС "+rate.Value+"%."};
         }
-        var plan=direct??await ComposeDocument(intent,name,ct);
-        ct.ThrowIfCancellationRequested();
-        if(plan.title==null||plan.changes==null||plan.changes.Count is <1 or >500||
-           plan.changes.Any(c=>c==null||c.text==null||c.at==null||!Operations(ext,edit).Contains(c.op))||
-           plan.changes.Sum(c=>(long)c.text.Length+c.at.Length)>250000)
-            throw BadChange("Невалиден или прекалено голям списък с промени. Раздели задачата.");
-        if(ext==".docx"&&direct==null&&WantsTable(task)&&!plan.changes.Any(c=>c.op=="table")&&
-            !System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)в таблицата|от таблицата|във? ред|клетка|без таблица"))
-            throw BadChange("Моделът не предложи действителна таблица. Не съм записал непълна редакция.");
-        if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
+        byte[]? bytes=null;
+        if(original!=null){bytes=new byte[original.Length];await original.ReadExactlyAsync(bytes,ct);}
+        DocPlan plan;
+        ReadResult result;
+        string feedback="";
+        for(int attempt=1;;attempt++){
+            ct.ThrowIfCancellationRequested();
+            try{
+                plan=direct??await ComposeDocument(intent,name,ct,feedback);
+                ct.ThrowIfCancellationRequested();
+                if(plan.title==null||plan.changes==null||plan.changes.Count is <1 or >500||
+                   plan.changes.Any(c=>c==null||c.text==null||c.at==null||!Operations(ext,edit).Contains(c.op))||
+                   plan.changes.Sum(c=>(long)c.text.Length+c.at.Length)>250000)
+                    throw BadChange("Невалиден или прекалено голям списък с промени. Раздели задачата.");
+                if(ext==".docx"&&direct==null&&WantsTable(task)&&!plan.changes.Any(c=>c.op=="table")&&
+                    !System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)в таблицата|от таблицата|във? ред|клетка|без таблица"))
+                    throw BadChange("Моделът не предложи действителна таблица. Не съм записал непълна редакция.");
+                if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
+                status.Text="Проверявам документа преди запис…";
+                using var data=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new WriteJob(bytes,plan,task)));
+                result=await RunDocumentWorker(data,ext,true,ct);
+                if(ext==".docx"&&edit&&direct==null){
+                    status.Text="Сверявам редакцията със задачата…";
+                    await ReviewWordEdit(name,task,plan,result.Output!,ct);
+                }
+                ct.ThrowIfCancellationRequested();
+                break;
+            }catch(InvalidDataException ex)when(direct==null&&ext==".docx"&&attempt<3){
+                feedback=Clip(ex.Message,250);
+                Say("LocalPilot",$"Поправям предложението за Word · {attempt+1}/3 · {feedback}",step:true);
+            }
+        }
         string title=edit?Path.GetFileNameWithoutExtension(path)!:plan.title;
         if(edit&&title.StartsWith("LP-")&&title.Length>26)title=System.Text.RegularExpressions.Regex.Replace(title,@"^LP-(.*)-\d{8}-\d{6}-[a-f0-9]{8}$","$1");
         title=new string(title.Where(c=>char.IsLetterOrDigit(c)||c is ' ' or '-' or '_').Take(48).ToArray()).Trim();
@@ -80,11 +122,6 @@ partial class Pilot {
         if(!AskUser(Notice.Write,edit?"Да запиша ли ново копие?":"Да създам ли файла?",info,"Запази",destination,preview)){
             Say("LocalPilot","Отказано. Няма записан файл.");if(input.TextLength==0)input.Text=question;return;
         }
-        status.Text="Създавам и проверявам файла…";
-        byte[]? bytes=null;
-        if(original!=null){bytes=new byte[original.Length];await original.ReadExactlyAsync(bytes,ct);}
-        using var data=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new WriteJob(bytes,plan)));
-        var result=await RunDocumentWorker(data,ext,true,ct);
         ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(WrittenFolder);
         await using(var file=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
@@ -92,7 +129,7 @@ partial class Pilot {
             catch{file.Close();File.Delete(destination);throw;}
         }
         var prompt=question+(documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name)));
-        documents.Clear();documents.Add(new(destination));RefreshDocuments();
+        replayedDocument=null;documents.Clear();documents.Add(new(destination));RefreshDocuments();
         string message=(edit?"Записах ново копие":"Създадох файл")+" • **"+Path.GetFileName(destination)+"**\n\n"+
             "Отвори новия файл от бутона по-долу. Следващите промени ще са върху него."+
             (reflow?"\n\n"+info:"")+(ext==".xlsx"?"\n\nExcel ще преизчисли формулите при отваряне.":"");
