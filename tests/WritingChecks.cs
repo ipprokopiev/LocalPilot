@@ -36,9 +36,14 @@ partial class Pilot {
                 bool approve=true;
                 using var timer=new System.Windows.Forms.Timer{Interval=120};
                 timer.Tick+=(_,_)=>{
-                    foreach(var dialog in form.OwnedForms.OfType<Sheet>())
+                    foreach(var dialog in form.OwnedForms.OfType<Sheet>()){
+                        if(dialog.Text=="Ставка на ДДС"){
+                            dialog.Controls.OfType<TextBox>().Single().Text="20";
+                            dialog.Controls.OfType<Button>().Single(b=>b.Text=="Продължи").PerformClick();
+                        }
                         if(dialog.Controls.OfType<Button>().Any(b=>b.Text=="Запази"))
                             dialog.DialogResult=approve?DialogResult.OK:DialogResult.Cancel;
+                    }
                 };
                 timer.Start();
                 async Task<string> Send(string message,string expected){
@@ -51,6 +56,30 @@ partial class Pilot {
                     CheckWritten(parsed.Parts.Any(p=>p.Text.Contains(expected)),message+" "+string.Join(" ",parsed.Parts.Select(p=>p.Text)).Substring(0,Math.Min(40,parsed.Parts[0].Text.Length)));
                     return path;
                 }
+                const string request="направи офертата в таблица сметни цена с ДДС и валидност на офертата 7 дни";
+                string source=Path.Combine(root,"Offer.docx");
+                var provided=Environment.GetEnvironmentVariable("LP_TEST_OFFER");
+                if(provided!=null)File.Copy(provided,source);
+                else File.WriteAllBytes(source,RenderDocument(".docx",new(null,new("Оферта",[
+                    new("paragraph","","Количество: 100 броя\nЦена без ДДС: 10 евро на брой\nОбща сума без ДДС: 1 000 евро\nЦената е валидна за 30 дни от изготвянето.\nПодпис")]))));
+                var original=File.ReadAllBytes(source);
+                form.AttachFiles([source]);
+                foreach(string task in new[]{request,"Направи го по-кратко","искам да е в таблица","Може ли да я оформиш по-добре?","промени цената на 42","срокът да е 7 дни","/doc направи го по-ясно"})
+                    CheckWritten(form.DocumentIntent(task) is {Edit:true,Ext:".docx"},"edit "+task);
+                foreach(string task in new[]{"Как да направя таблица?","Колко е цената с ДДС?","Направи анализ на документа","Покажи таблицата само в чата","Обобщи текста","/find цена"})
+                    CheckWritten(form.DocumentIntent(task)==null,"analysis "+task);
+                CheckWritten(form.DocumentIntent("направи PDF от офертата") is {Edit:false,Ext:".pdf"},"conversion");
+                CheckWritten(VatRate("с ДДС 9%")==9&&VatRate("20% ДДС")==20&&VatRate(request)==null,"VAT rate");
+                var edited=await Send(request,"1 200,00 евро");
+                using(var doc=WordprocessingDocument.Open(edited,false)){
+                    var main=doc.MainDocumentPart!.Document!.Body!;
+                    var table=main.Elements<DocumentFormat.OpenXml.Wordprocessing.Table>().Single();
+                    CheckWritten(table.InnerText.Contains("12,00 евро")&&table.InnerText.Contains("200,00 евро")&&table.InnerText.Contains("20%"),"real Word table and calculated amounts");
+                    CheckWritten(main.InnerText.Contains("7 дни")&&!main.InnerText.Contains("30 дни")&&main.InnerText.Contains(provided==null?"Подпис":"С уважение"),"replace validity and preserve closing");
+                    CheckWritten(File.ReadAllBytes(source).SequenceEqual(original),"offer source unchanged");
+                    Console.WriteLine("CHECKED "+edited);
+                }
+                await Send("валидност 14 дни","14 дни");
                 foreach(var (q,edit) in new[]{
                     ("/word текст: Първи отчет","Замени „Първи“ с „Втори“"),
                     ("/excel данни: Име|Брой\nПърви|25","Задай A2 = Втори"),

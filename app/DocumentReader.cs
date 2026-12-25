@@ -13,7 +13,7 @@ partial class Pilot {
     static bool IsDocument(string path)=>DocumentPatterns.Split(';').Contains("*"+Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
     sealed record Passage(string Location,string Text,bool Statistic=false);
     sealed record DocData(List<Passage> Parts,List<string> Notes);
-    sealed class DocumentReader {
+    sealed partial class DocumentReader {
         readonly List<Passage> parts=[];
         readonly List<string> notes=[];
         int length;
@@ -125,17 +125,8 @@ partial class Pilot {
         public DocData Read(Stream stream,string ext){
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             switch(ext){
-                case ".pdf":
-                    using(var pdf=UglyToad.PdfPig.PdfDocument.Open(stream)){
-                        if(pdf.NumberOfPages>800)throw new InvalidDataException("Раздели PDF на части до 800 страници.");
-                        var blank=new List<int>();
-                        foreach(var page in pdf.GetPages()){
-                            string text=ContentOrderTextExtractor.GetText(page);
-                            if(string.IsNullOrWhiteSpace(text))blank.Add(page.Number);
-                            else Add("стр. "+page.Number,text);
-                        }
-                        if(blank.Count>0)notes.Add("Без извлечен текст на стр. "+string.Join(", ",blank.Take(20))+(blank.Count>20?" и др.":"")+". За сканирани страници е нужно OCR.");
-                    }break;
+                case ".pdf":ReadScans(stream,true);break;
+                case var image when ScanImage("a"+image):ReadScans(stream,false);break;
                 case ".xlsx":case ".xls":case ".xlsb":case ".xlsm":case ".csv":case ".tsv":Workbook(stream,ext);break;
                 case ".pptx":case ".docx":case ".odt":Office(stream,ext);break;
                 default:
@@ -150,7 +141,7 @@ partial class Pilot {
                         while(lines.ReadLine() is {} line)Add("ред "+(++number),line);
                     }break;
             }
-            if(parts.Count==0)throw new InvalidDataException(ext==".pdf"?"Няма текст за четене. За сканиран PDF първо приложи OCR.":"Няма четим текст или данни.");
+            if(parts.Count==0)throw new InvalidDataException(ext==".pdf"||ScanImage("a"+ext)?"OCR не откри четим текст. Избери по-ясен скан.":"Няма четим текст или данни.");
             return new(parts,notes);
         }
     }

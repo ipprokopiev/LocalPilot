@@ -32,7 +32,7 @@ partial class Pilot {
     }
     List<Profile> profiles=new();
     Dictionary<Job,string> assignments=new();
-    readonly Button settingsKey=Btn("Модели и задачи");
+    readonly Button settingsKey=Btn("Настройки");
     readonly System.Windows.Forms.Timer detect=new(){Interval=5 * 60 * 1000};
     readonly HashSet<string> discovered=new();
     string mapFile=>Path.Combine(root,"model-roles.json");
@@ -61,14 +61,7 @@ partial class Pilot {
         }
         catch(Exception){status.Text="Не успях да прочета избора на модели.";}
         settingsKey.ForeColor=blue;
-        settingsKey.Click+=async(_,_)=>{if(dialogOpen||active!=null)return;dialogOpen=true;
-            try{
-                var before=sdEnabled;
-                ShowModels();
-                if(before!=sdEnabled&&!IsDisposed)await RefreshProfiles(false);
-            }
-            catch(Exception e){Inform(e.Message,true);}finally{dialogOpen=false;}
-        };
+        settingsKey.Click+=async(_,_)=>await OpenSettings();
         detect.Tick+=async(_,_)=>{if(active==null&&!dialogOpen&&!modelsMenu.Visible)await RefreshProfiles(false);};
         FormClosed+=(_,_)=>detect.Dispose();
     }
@@ -125,8 +118,11 @@ partial class Pilot {
             return result!.Where(x=>x?["title"]!=null).Select(x=>new Profile(sdPrefix+x!["title"],x["hash"]?.ToString()??"","",["image"],true)).ToList();
         }catch{return [];}
     }
-    async Task RefreshProfiles(bool manual){
-        if(scanning||active!=null)return;
+    async Task RefreshProfiles(bool manual,bool required=false){
+        if(scanning||active!=null){
+            if(required)throw new IOException("Изчакай текущата проверка и натисни „Обнови“.");
+            return;
+        }
         scanning=true;
         if(manual){send.Enabled=reload.Enabled=settingsKey.Enabled=false;}
         try{
@@ -136,7 +132,10 @@ partial class Pilot {
             var tasks=tags.Where(t=>t?["name"]!=null&&!t["name"]!.ToString().Contains("cloud",StringComparison.OrdinalIgnoreCase)).Select(t=>InspectModel(t!,limit.Token));
             var fresh=(await Task.WhenAll(tasks)).Where(p=>!p.Caps.Contains("cloud")).ToList();
             if(images!=null){var found=await images;if(sdEnabled)fresh.AddRange(found);}
-            if(IsDisposed||active!=null||modelsMenu.Visible||limit.IsCancellationRequested)return;
+            if(IsDisposed||active!=null||modelsMenu.Visible||limit.IsCancellationRequested){
+                if(required)throw new IOException("Списъкът не е потвърден. Натисни „Обнови“.");
+                return;
+            }
             if(!firstScan&&!manual&&fresh.Count==profiles.Count&&fresh.All(p=>profiles.Any(old=>old.Id==p.Id&&old.Digest==p.Digest&&old.Caps.SetEquals(p.Caps))))return;
             if(!firstScan)foreach(var p in fresh.Where(n=>!profiles.Any(old=>old.Id==n.Id&&old.Digest==n.Digest)))discovered.Add(p.Id);
             var inventory=Path.Combine(root,"known-models.json");
@@ -150,7 +149,7 @@ partial class Pilot {
             }catch(IOException){}catch(JsonException){}
             firstScan=false;profiles=fresh;
             discovered.RemoveWhere(id=>!profiles.Any(p=>p.Id==id));
-            settingsKey.Text=discovered.Count==0?"Модели и задачи":"Модели • нови "+discovered.Count;
+            settingsKey.Text=discovered.Count==0?"Настройки":"Настройки · "+discovered.Count;
             var names=profiles.Where(p=>p.Text).OrderByDescending(p=>p.Id.StartsWith("gemma4")).Select(p=>p.Id).ToArray();
             string previous=model.SelectedItem as string??preferred;
             if(previous==""&&names.Length>0)previous=names[0];
@@ -159,9 +158,9 @@ partial class Pilot {
             model.Items.Clear();model.Items.Add(AutoId);model.Items.AddRange(names);
             if(previous.Length>0&&!model.Items.Contains(previous))model.Items.Add(previous);
             if(previous.Length>0)model.SelectedItem=previous;
-            if(names.Length==0&&manual)Say("OLLAMA","Няма локален модел за чат. Провери „Модели и задачи“.");
-            if(discovered.Count>0)status.Text="Нови модели • "+string.Join(", ",discovered)+"  →  Модели и задачи";
-        }catch(Exception e){if(manual&&!IsDisposed)Say("OLLAMA","Стартирай Ollama и натисни ↻. "+e.Message);}
+            if(names.Length==0&&manual)Say("OLLAMA","Няма локален модел за чат. Провери „Настройки“.");
+            if(discovered.Count>0)status.Text="Нови модели • "+string.Join(", ",discovered)+"  →  Настройки";
+        }catch(Exception e){if(required)throw;if(manual&&!IsDisposed)Say("OLLAMA","Стартирай Ollama и натисни ↻. "+e.Message);}
         finally{scanning=false;if(!IsDisposed){SyncPicker();if(manual)reload.Enabled=send.Enabled=settingsKey.Enabled=true;}}
     }
     static bool ImageRequest(string q)=>Regex.IsMatch(q,@"(?i)^/image\b|^(?:нарисувай|генерирай|създай|направи|искам|можеш ли да (?:създадеш|направиш|генерираш))\s+(?:ми\s+)?(?:(?:един|една|едно|нова|ново|реалистична|красива)\s+)?(?:снимка|картинка|изображение|илюстрация|рисунка|лого|плакат|портрет)\b|^нарисувай\b");
@@ -180,7 +179,7 @@ partial class Pilot {
         return agent.Checked?Job.PC:Job.Chat;
     }
 
-    string ImageHelp=>!sdEnabled?"За генериране на снимки включи „Stable Diffusion“ в „Модели и задачи“ и натисни „Запази“.":"Няма достъпен генератор. За локални снимки стартирай Stable Diffusion WebUI (AUTOMATIC1111) с --api на 127.0.0.1:7860 и натисни ↻. Моделите с vision разчитат изображения.";
+    string ImageHelp=>!sdEnabled?"За генериране на снимки включи „Stable Diffusion“ в „Настройки“ и натисни „Запази“.":"Няма достъпен генератор. За локални снимки стартирай Stable Diffusion WebUI (AUTOMATIC1111) с --api на 127.0.0.1:7860 и натисни ↻. Моделите с vision разчитат изображения.";
     record Option(string Key,string Label){public override string ToString()=>Label;}
     void ShowModels(){
         using var d=new Sheet{Text="Модели и задачи",Icon=Icon,ClientSize=new(795,Math.Min(715,Screen.FromControl(this).WorkingArea.Height-35))};
@@ -189,21 +188,27 @@ partial class Pilot {
             var l=new Label{Text=text,UseMnemonic=false,Font=F(size,title),ForeColor=title?ink:muted,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
             l.SetBounds(x,y,width,h);parent.Controls.Add(l);info.SetToolTip(l,text);return l;
         }
-        Caption(d,"Модели и задачи",28,16,480,40,25,true);
+        Caption(d,"Настройки",28,16,155,40,25,true);
+        var scheduleBtn=Btn("График");scheduleBtn.SetBounds(186,16,132,40);scheduleBtn.Click+=(_,_)=>ShowSchedules(d);d.Controls.Add(scheduleBtn);
+        var skills=Btn("Умения");skills.SetBounds(331,18,139,39);skills.ForeColor=Color.FromArgb(100,50,175);skills.BackColor=Color.FromArgb(241,235,255);
+        var advice=Btn("За моя компютър");advice.SetBounds(480,18,226,39);advice.ForeColor=Color.Teal;advice.BackColor=Color.FromArgb(223,246,241);
+        d.Controls.AddRange([skills,advice]);
+        skills.Click+=(_,_)=>ShowSkills(d);
         var close=Btn("×");close.SetBounds(732,20,36,36);close.DialogResult=DialogResult.Cancel;close.AccessibleName="Затвори";
-        var tabJobs=Btn("По задача");var tabModels=Btn("Налични модели  ·  "+profiles.Count);
-        tabJobs.SetBounds(28,66,156,40);tabModels.SetBounds(192,66,228,40);
+        var tabJobs=Btn("По задача");var tabModels=Btn( "Инсталирани · "+profiles.Count);
+        tabJobs.SetBounds(365,66,123,40);tabModels.SetBounds(28,66,186,40);
+        var tabOffers=Btn("＋ Каталог");tabOffers.SetBounds(221,66,137,40);d.Controls.Add(tabOffers);
         var form=new Panel{AutoScroll=true};form.SetBounds(29,119,738,d.ClientSize.Height-204);
-        var catalog=new Panel{AutoScroll=true,Bounds=form.Bounds};
+        var catalog=new Panel{Bounds=form.Bounds};
         var cancel=Btn("Откажи");cancel.SetBounds(455,d.ClientSize.Height-66,130,43);cancel.DialogResult=DialogResult.Cancel;
         var apply=Btn("Запази");apply.SetBounds(596,d.ClientSize.Height-66,170,43);apply.BackColor=blue;apply.ForeColor=Color.White;
         var resetRoles=Btn("Автоматичен избор");resetRoles.SetBounds(28,d.ClientSize.Height-66,200,43);
-        var update=Btn("↻   Обнови");update.SetBounds(603,66,162,40);
+        var update=Btn("↻   Обнови");update.SetBounds(629,66,137,40);
         var sdSwitch=new CheckBox{Text="Stable Diffusion",Checked=sdEnabled,Font=F(16,true),ForeColor=ink,AutoSize=true};
         sdSwitch.Location=new Point(256,d.ClientSize.Height-57);
         info.SetToolTip(sdSwitch,"След запазване LocalPilot ще проверява и локалния WebUI на порт 7860.");
         d.Controls.AddRange([tabJobs,tabModels,close,form,catalog,cancel,apply,resetRoles,update,sdSwitch]);d.CancelButton=cancel;
-        var tabSearch=Btn("Търсачка");tabSearch.SetBounds(428,66,165,40);
+        var tabSearch=Btn("Търсачка");tabSearch.SetBounds(495,66,127,40);
         var searchPanel=new Panel{Bounds=form.Bounds,AutoScroll=true};
         d.Controls.AddRange([tabSearch,searchPanel]);
         Caption(searchPanel,"Търсачка по подразбиране",6,4,700,34,21,true);
@@ -231,22 +236,28 @@ partial class Pilot {
         Caption(searchPanel,"Можеш да посочиш друга търсачка само за една заявка, например „Потърси в Google влакове до Варна“.",6,335,695,54,15);
         var draft=new Dictionary<Job,string>(assignments);
         var controls=new Dictionary<Job,ComboBox>();
-        void Switch(bool list,bool search=false){
+        bool browsing=false;
+        Action<bool> libraryView=null!;
+        libraryView=SetupLibrary(d,catalog,info,draft,()=>Draw());
+        void Switch(bool list,bool search=false,bool offersTab=false){
+            browsing=offersTab;
+            if(list)libraryView(browsing);
             form.Visible=!list&&!search;catalog.Visible=list;resetRoles.Visible=!list&&!search;
-            searchPanel.Visible=search;sdSwitch.Visible=update.Visible=!search;
-            foreach(var b in new[]{tabModels,tabJobs,tabSearch}){
-                bool selected=b==(search?tabSearch:list?tabModels:tabJobs);
-                b.BackColor=selected?blue:soft;b.ForeColor=selected?Color.White:ink;
+            searchPanel.Visible=search;sdSwitch.Visible=!search&&!list;update.Visible=!search;
+            cancel.Text=list?"Затвори":"Откажи";apply.Visible=!list;cancel.Left=list?636:455;
+            foreach(var b in new[]{tabModels,tabJobs,tabSearch,tabOffers}){
+                bool selected=b==(search?tabSearch:offersTab?tabOffers:list?tabModels:tabJobs);
+                b.BackColor=selected?Color.FromArgb(222,233,255):canvas;b.ForeColor=selected?Color.FromArgb(24,72,177):ink;
+                b.AccessibleDescription=selected?"Избран раздел":"Раздел";
             }
         }
+        tabOffers.Click+=(_,_)=>Switch(true,false,true);
         tabJobs.Click+=(_,_)=>Switch(false);tabModels.Click+=(_,_)=>Switch(true);tabSearch.Click+=(_,_)=>Switch(false,true);
         void Draw(){
             controls.Clear();
-            foreach(var container in new[]{form,catalog}){
-                container.AutoScrollPosition=Point.Empty;
-                while(container.Controls.Count>0)container.Controls[0].Dispose();
-            }
-            tabModels.Text="Налични модели  ·  "+profiles.Count;
+            form.AutoScrollPosition=Point.Empty;
+            while(form.Controls.Count>0)form.Controls[0].Dispose();
+            tabModels.Text= "Инсталирани · "+profiles.Count;
             Caption(form,"Само за AUTO. „Основен“ е последният ръчно избран модел.",0,0,703,29,15);
             int y=35;
             foreach(var job in jobs.OrderBy(j=>j==Job.Reviewer?2.5:(double)j)){
@@ -297,37 +308,21 @@ partial class Pilot {
             sdSwitch.CheckedChanged+=change;
             hint.Disposed+=(_,_)=>sdSwitch.CheckedChanged-=change;
             ShowHint();
-            Caption(catalog,"Препоръките са по име, размер и обявени възможности. Те не измерват качеството.",0,0,707,34,15);
-            y=41;
-            foreach(var p in profiles.OrderByDescending(x=>discovered.Contains(x.Id)).ThenBy(x=>x.Id)){
-                var panel=new Panel{BackColor=soft};panel.SetBounds(0,y,698,108);catalog.Controls.Add(panel);
-                panel.Paint+=(_,e)=>DrawBrand(e.Graphics,p.Id,25,18,23);
-                Caption(panel,(discovered.Contains(p.Id)?"НОВ   •   ":"")+p.Id,45,5,637,26,17,true).ForeColor=blue;
-                var primary=new List<string>();
-                if(p.SD)primary.Add("Генериране на снимки");
-                if(p.Code)primary.Add("Програмиране");
-                if(p.Text&&!p.Code)primary.Add(p.Caps.Contains("thinking")?"Сложни задачи":"Лесни въпроси");
-                if(p.Caps.Contains("tools"))primary.Add("Управление на компютъра");
-                if(p.Fits(Job.Vision))primary.Add("Анализ на снимки");
-                string note=primary.Count>0?"Подходящ за "+string.Join(" • ",primary):
-                    p.Caps.Contains("image")?"Модел за изображения • няма съвместим интерфейс в Ollama":
-                    p.Caps.Contains("embedding")?"Векторно представяне на текст • извън задачите за чат":"Няма данни за съвместими задачи";
-                Caption(panel,note,14,31,670,24,14,true);
-                string available=string.Join(" · ",jobs.Where(j=>p.Fits(j)).Select(TitleOf));
-                Caption(panel,available.Length==0?string.Join(", ",p.Caps):"Може да се избере за "+available,14,55,668,46,14);
-                y+=118;
-            }
-            if(profiles.Count==0)Caption(catalog,"Стартирай Ollama и натисни „Обнови“.",0,60,650,40,16);
+            if(catalog.Visible)libraryView(browsing);
         }
         resetRoles.Click+=(_,_)=>{foreach(var box in controls.Values)box.SelectedIndex=0;};
-        update.Click+=async(_,_)=>{update.Enabled=sdSwitch.Enabled=apply.Enabled=false;try{await RefreshProfiles(true);if(!d.IsDisposed)Draw();}finally{if(!d.IsDisposed)update.Enabled=sdSwitch.Enabled=apply.Enabled=true;}};
+        update.Click+=async(_,_)=>{update.Enabled=catalog.Enabled=sdSwitch.Enabled=apply.Enabled=false;
+            try{await RefreshProfiles(true,true);if(!d.IsDisposed)Draw();}
+            catch(Exception){if(!d.IsDisposed){using var warning=DialogView(Notice.Error,"Няма връзка с Ollama","Стартирай Ollama и опитай отново.","Затвори");warning.ShowDialog(d);}}
+            finally{if(!d.IsDisposed)update.Enabled=catalog.Enabled=sdSwitch.Enabled=apply.Enabled=true;}};
         apply.Click+=(_,_)=>{
             try{SaveRoles(controls.ToDictionary(k=>k.Key,k=>((Option)k.Value.SelectedItem!).Key),sdSwitch.Checked);SaveEngine(selectedEngine);d.DialogResult=DialogResult.OK;}
             catch(Exception e){info.Show(e.Message,apply,0,-40,3000);}
         };
-        Draw();Switch(discovered.Count>0);
+        advice.Click+=(_,_)=>ShowAdvice(d,draft,()=>{Draw();Switch(false);});
+        Draw();Switch(true);
         if(d.ShowDialog(this)==DialogResult.OK)status.Text="Настройките са запазени. Търсачка • "+engine.Name;
-        discovered.Clear();settingsKey.Text="Модели и задачи";
+        discovered.Clear();settingsKey.Text="Настройки";
     }
     async Task MakeImage(string question,string id,CancellationToken ct){
         if(!sdEnabled)throw new InvalidOperationException(ImageHelp);
@@ -342,6 +337,17 @@ partial class Pilot {
         using var img=Image.FromStream(mem);img.Save(file,System.Drawing.Imaging.ImageFormat.Png);
         Say("LocalPilot","Готово • "+file,Convert.ToBase64String(File.ReadAllBytes(file)));
         history.Add(new("user",question));history.Add(new("assistant",file));Persist();
+    }
+    async Task OpenSettings(){
+            if(dialogOpen||active!=null)return;
+            if(scanning){status.Text="Изчакай проверката на моделите да приключи.";return;}
+            dialogOpen=true;
+            try{
+                var before=sdEnabled;
+                ShowModels();
+                if(before!=sdEnabled&&!IsDisposed)await RefreshProfiles(false);
+            }
+            catch(Exception e){Inform(e.Message,true);}finally{dialogOpen=false;}
     }
 }
 

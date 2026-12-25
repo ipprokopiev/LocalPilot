@@ -20,16 +20,20 @@ partial class Pilot {
             bool hover=ClientRectangle.Contains(PointToClient(MousePosition));
             g.Clear(BackColor);
             if(selected||hover){
-                using var brush=new SolidBrush(selected?Color.FromArgb(230,233,238):Color.FromArgb(237,239,243));
+                using var brush=new SolidBrush(selected?Color.FromArgb(222,232,255):Color.FromArgb(232,237,245));
                 g.FillRoundedRectangle(brush,new Rectangle(0,0,Width-1,Height-1),new Size(15,15));
             }
-            int left=directory?38:nested?34:10;
+            int left=directory?38:34;
+            if(!directory&&!nested){
+                using var glyph=new Font("Segoe MDL2 Assets",14,GraphicsUnit.Pixel);
+                TextRenderer.DrawText(g,"\uE8BD",glyph,new Rectangle(9,0,23,Height),selected?blue:muted,TextFormatFlags.VerticalCenter);
+            }
             if(directory){
                 using var pen=new Pen(Color.FromArgb(80,85,96),1.35f){LineJoin=LineJoin.Round};
                 g.DrawLines(pen,new Point[]{new(11,25),new(10,13),new(16,13),new(18,15),new(26,15),new(26,18)});
                 g.DrawPolygon(pen,new Point[]{new(11,25),new(13,18),new(28,18),new(26,25)});
             }
-            TextRenderer.DrawText(g,caption,Font,new Rectangle(left,0,Width-left-32,Height),Color.FromArgb(55,58,66),
+            TextRenderer.DrawText(g,caption,Font,new Rectangle(left,0,Width-left-32,Height),selected?Color.FromArgb(26,67,153):ink,
                 TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
             if(directory||hover)TextRenderer.DrawText(g,directory?"＋":"•••",Font,new Rectangle(Width-33,0,32,Height),muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
             else if(selected)g.FillEllipse(Brushes.DodgerBlue,Width-23,Height/2-4,9,9);
@@ -42,12 +46,22 @@ partial class Pilot {
             if(disposing)ContextMenuStrip?.Dispose();base.Dispose(disposing);
         }
     }
-    void SideLayout(Button make,Button surf,Button edit,Button check,Button[] keys){
-        strip.SuspendLayout();strip.Controls.Clear();strip.Width=288;strip.Padding=new(12,9,10,6);
-        strip.BackColor=Color.FromArgb(249,249,250);strip.AutoScroll=false;
-        var actions=Btn("•••");var popup=new ContextMenuStrip{Font=F(15),ShowImageMargin=false};
-        foreach(var cmd in new[]{folder,make,edit,check,surf,settingsKey,keys[2],keys[3],keys[4],keys[5],keys[6]}){
-            var target=cmd;popup.Items.Add(cmd.Text,null,(_,_)=>target.PerformClick());
+    void SideLayout(){
+        strip.SuspendLayout();strip.Width=288;strip.Padding=new(12,9,10,6);
+        strip.BackColor=canvas;strip.AutoScroll=false;
+        var identity=new QuietPanel{Size=new Size(264,48),Margin=new Padding(0,0,0,7)};
+        identity.Paint+=(_,e)=>{
+            Emblem(e.Graphics,24,24,16);
+            using var name=F(21,true);
+            TextRenderer.DrawText(e.Graphics,"LocalPilot",name,new Rectangle(47,0,148,48),ink,TextFormatFlags.VerticalCenter);
+        };
+        var actions=Btn("•••");actions.SetBounds(217,4,43,39);actions.BackColor=Color.White;actions.AccessibleName="Още действия";
+        identity.Controls.Add(actions);strip.Controls.Add(identity);
+        var popup=new ContextMenuStrip{Font=F(15),ShowImageMargin=false};
+        actions.Disposed+=(_,_)=>popup.Dispose();
+        popup.Items.Add("Инструменти     Ctrl+K",null,(_,_)=>CommandPalette());
+        foreach(var title in new[]{"Избери проект","Създай .exe","Редактирай проект","Тествай проект","Браузър","История","Копирай отговора","Запази кода","Редактирай въпроса","Експорт"}){
+            popup.Items.Add(title,null,(_,_)=>InvokeAction(title));
         }
         popup.Items.Add(new ToolStripSeparator());
         popup.Items.Add(WritingMenu());
@@ -70,13 +84,17 @@ partial class Pilot {
             first.SetBounds(0,0,width,38);second.SetBounds(width+5,0,259-width,38);
             row.Controls.AddRange([first,second]);strip.Controls.Add(row);
         }
-        Pair(reset,actions,210);
+        reset.Width=264;reset.Margin=new(0,0,0,7);strip.Controls.Add(reset);
+        tips.SetToolTip(reset,"Нов чат · Ctrl+N");
+        libraryKey.Text="Проекти";versionsKey.Text="Версии";
+        tips.SetToolTip(versionsKey,"Версии и Git");
+        versionsKey.BackColor=libraryKey.BackColor=Color.White;
         libraryKey.Font=versionsKey.Font=F(14,true);versionsKey.ForeColor=blue;
         Pair(libraryKey,versionsKey,137);
-        versionsKey.Click+=(_,_)=>ShowVersions();
+        versionsKey.Click+=(_,_)=>InvokeAction("Версии и Git");
         resumeKey.Width=264;resumeKey.Margin=new(0,1,0,3);strip.Controls.Add(resumeKey);
-        filterThreads.Width=217;filterThreads.Margin=new(0);filterThreads.Font=F(14);filterThreads.BorderStyle=BorderStyle.None;filterThreads.Location=new(32,8);
-        var searchField=new Panel{Size=new Size(260,34),Margin=new Padding(2,5,0,4),BackColor=Color.White};
+        filterThreads.Width=214;filterThreads.Margin=new(0);filterThreads.Font=F(14);filterThreads.BorderStyle=BorderStyle.None;filterThreads.Location=new(32,8);
+        var searchField=new Surface{Tint=Color.White};searchField.Size=new Size(260,34);searchField.Margin=new Padding(2,5,0,4);searchField.BackColor=canvas;
         searchField.Paint+=(_,e)=>{e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using var pen=new Pen(muted,1.4f);
             e.Graphics.DrawEllipse(pen,10,9,11,11);e.Graphics.DrawLine(pen,19,19,24,24);};
         searchField.Controls.Add(filterThreads);
@@ -91,9 +109,18 @@ partial class Pilot {
             status.Text="Например /pc натисни бутона Добави • Enter за избор на прозорец";
         };
         tips.SetToolTip(desktopKey,"/pc • управление на приложения, прозорци и прехвърляне на текст. Ctrl + Alt + F8 спира задачата.");
+        var knowledgeKey=Btn("База знания");knowledgeKey.ForeColor=Color.Teal;knowledgeKey.BackColor=Color.FromArgb(224,246,242);
+        knowledgeKey.Click+=(_,_)=>InvokeAction("База знания");
+        tips.SetToolTip(knowledgeKey,"Локални файлове · /kb за въпрос и /kbfind за търсене");
         strip.Controls.Add(desktopKey);
+        knowledgeKey.Width=260;knowledgeKey.Height=38;knowledgeKey.Margin=new(2,2,0,2);strip.Controls.Add(knowledgeKey);
+        settingsKey.Width=260;settingsKey.Height=38;settingsKey.Margin=new(2,2,0,2);
+        settingsKey.BackColor=Color.FromArgb(229,240,255);
+        tips.SetToolTip(settingsKey,"Настройки • инсталиране на модели, задачи и търсачка");
+        var scheduleKey=Btn("График");scheduleKey.Click+=(_,_)=>InvokeAction("График");
+        scheduleKey.BackColor=Color.White;Pair(settingsKey,scheduleKey,141);
         foreach(var box in new[]{save,agent}){box.Font=F(14);box.Margin=new(7,4,0,3);strip.Controls.Add(box);}
-        void ResizeList(){threads.Height=Math.Max(100,strip.ClientSize.Height-262-(resumeKey.Visible?44:0));}
+        void ResizeList(){threads.Height=Math.Max(100,strip.ClientSize.Height-410-(resumeKey.Visible?44:0));}
         strip.Resize+=(_,_)=>ResizeList();resumeKey.VisibleChanged+=(_,_)=>ResizeList();
         ResizeList();strip.ResumeLayout();
     }
@@ -106,9 +133,9 @@ partial class Pilot {
             var file=Path.GetFileName(path);
             if(conversations.ContainsKey(file)||Linked(path))continue;
             try{
-                var turns=JsonSerializer.Deserialize<List<Turn>>(File.ReadAllText(path));
+                var turns=ReadChat(path);
                 if(turns?.Count>0)conversations[file]=new(){Name=ChatTitle(turns),Project=groups.FirstOrDefault(b=>b.Chat==file)?.Id};
-            }catch(Exception e)when(e is JsonException or IOException){}
+            }catch(Exception e)when(e is JsonException or IOException or InvalidDataException or UnauthorizedAccessException){}
         }
         navReady=true;RefreshThreads();
         save.CheckedChanged+=(_,_)=>Remember();
@@ -132,8 +159,7 @@ partial class Pilot {
         var path=Path.Combine(archive,file);
         try{
             if(!File.Exists(path)||Linked(path))throw new IOException("Липсва локалният чат.");
-            var turns=JsonSerializer.Deserialize<List<Turn>>(File.ReadAllText(path));
-            if(turns==null||turns.Any(t=>t==null||t.content==null||t.role is not ("user" or "assistant")))throw new IOException("Невалиден чат.");
+            var turns=ReadChat(path);
             Detach();current=path;history=turns;foreach(var t in history)Replay(t);
             if(conversations.TryGetValue(file,out var info)&&Library().Find(p=>p.Id==info.Project) is {} selected){
                 selected.Chat=file;

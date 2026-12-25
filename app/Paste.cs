@@ -21,8 +21,9 @@ partial class Pilot {
         photo=Convert.ToBase64String(bytes);
         thumbnail.Image=small;thumbnail.Visible=true;removePhoto.Visible=true;
         removePhoto.Enabled=true;pilotWeb.Visible=false;
-        tips.SetToolTip(thumbnail,label+" • "+image.Width+" × "+image.Height);
-        status.Text=Pick(Job.Vision)==null?Unavailable(Job.Vision):"Прикачена снимка • "+label;
+        thumbnail.Cursor=Cursors.Hand;
+        tips.SetToolTip(thumbnail,label+" • "+image.Width+" × "+image.Height+" • Натисни за OCR");
+        status.Text="Прикачена снимка • Натисни миниатюрата или напиши /ocr за извличане на текст.";
         input.Focus();
     }
 
@@ -31,7 +32,7 @@ partial class Pilot {
         try{
             var data=read();
             if(data==null)return;
-            if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] docs&&docs.Any(IsDocument)){
+            if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] docs&&docs.Any(d=>IsDocument(d)||ScanImage(d))){
                 e.SuppressKeyPress=true;AttachFiles(docs);return;
             }
             if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] files&&

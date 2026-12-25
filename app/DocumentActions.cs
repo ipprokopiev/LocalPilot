@@ -17,7 +17,7 @@ partial class Pilot {
             if(command=="editDoc"){
                 if(active!=null){Inform("Изчакай текущата задача.");return;}
                 if((photo!=null||documents.Any(d=>d.FileName!=path))&&!AskUser(Notice.Info,"Да сменя ли прикачените файлове?","Ще остане само избраният файл.","Продължи",path))return;
-                AttachFiles([path]);input.Focus();return;
+                AttachFiles([path]);if(input.TextLength==0){input.Text="/doc ";input.SelectionStart=input.TextLength;}input.Focus();return;
             }
             if(command=="showDoc")Process.Start(new ProcessStartInfo("explorer.exe","/select,\""+path+"\""){UseShellExecute=true});
             if(command=="openDoc")Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
@@ -37,7 +37,7 @@ partial class Pilot {
         var label=change.op switch{
             "replace"=>"Замени навсякъде","page"=>"Добави страница","slide"=>"Добави слайд","rotate"=>"Завърти страница",
             "delete"=>"Изтрий","rewrite"=>"Пренапиши страница","heading"=>"Заглавие","cell"=>"Клетка","formula"=>"Формула",
-            "row"=>"Ред",_=>"Абзац"
+            "table"=>change.at==""?"Добави таблица":"Замени с таблица абзаци","row"=>"Ред",_=>"Абзац"
         };
         return label+(change.at==""?"":"  „"+change.at+"“")+(change.text==""?"":"  →  "+change.text);
     }
@@ -49,12 +49,24 @@ partial class Pilot {
         string? path=edit?documents[0].FileName:null;
         using var original=path==null?null:new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         if(original?.Length>FileLimit)throw BadChange("Файлът е над 25 MB.");
+        if(edit&&direct==null&&ext==".docx"&&!WantsVat(task)&&System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)валидност|срок"))
+            direct=ChangeValidity(await ExtractDocument(path!,ct),task);
+        if(edit&&direct==null&&ext==".docx"&&WantsVat(task)){
+            var dataSet=await ExtractDocument(path!,ct);
+            var rate=VatRate(task)??VatRate(string.Join("\n",dataSet.Parts.Select(p=>p.Text)))??ChooseRate();
+            if(rate==null){input.Text=question;Say("LocalPilot","Отказано. Няма записан файл.");return;}
+            if(WantsTable(task))direct=PriceTable(dataSet,task,rate.Value);
+            intent=intent with{TaskText=task+"\nИзползвай ставка ДДС "+rate.Value+"%."};
+        }
         var plan=direct??await ComposeDocument(intent,name,ct);
         ct.ThrowIfCancellationRequested();
         if(plan.title==null||plan.changes==null||plan.changes.Count is <1 or >500||
            plan.changes.Any(c=>c==null||c.text==null||c.at==null||!Operations(ext,edit).Contains(c.op))||
            plan.changes.Sum(c=>(long)c.text.Length+c.at.Length)>250000)
             throw BadChange("Невалиден или прекалено голям списък с промени. Раздели задачата.");
+        if(ext==".docx"&&direct==null&&WantsTable(task)&&!plan.changes.Any(c=>c.op=="table")&&
+            !System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)в таблицата|от таблицата|във? ред|клетка|без таблица"))
+            throw BadChange("Моделът не предложи действителна таблица. Не съм записал непълна редакция.");
         if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
         string title=edit?Path.GetFileNameWithoutExtension(path)!:plan.title;
         if(edit&&title.StartsWith("LP-")&&title.Length>26)title=System.Text.RegularExpressions.Regex.Replace(title,@"^LP-(.*)-\d{8}-\d{6}-[a-f0-9]{8}$","$1");
@@ -82,7 +94,7 @@ partial class Pilot {
         var prompt=question+(documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name)));
         documents.Clear();documents.Add(new(destination));RefreshDocuments();
         string message=(edit?"Записах ново копие":"Създадох файл")+" • **"+Path.GetFileName(destination)+"**\n\n"+
-            "Файлът е прикачен. Опиши следващата промяна или го махни от лентата над полето."+
+            "Отвори новия файл от бутона по-долу. Следващите промени ще са върху него."+
             (reflow?"\n\n"+info:"")+(ext==".xlsx"?"\n\nExcel ще преизчисли формулите при отваряне.":"");
         Say("LocalPilot",message,document:destination);
         history.Add(new("user",prompt));history.Add(new("assistant",message,Document:destination));Persist();

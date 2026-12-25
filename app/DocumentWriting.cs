@@ -29,24 +29,40 @@ partial class Pilot {
         return buffer.ToArray();
     }
     sealed record WriteIntent(string Ext,string TaskText,bool Edit,DocPlan? Direct);
+    static bool WantsTable(string request)=>Regex.IsMatch(request,@"(?i)\b(?:таблиц[аи](?:та|те)?|таблич\w*|table)\b");
+    static bool AttachedRevision(string q){
+        if(Regex.IsMatch(q,@"(?i)\b(?:само в чата|без (?:да )?(?:редактираш|записваш|променяш|промени)|не (?:променяй|редактирай|записвай))\b"))return false;
+        string s=Regex.Replace(q,@"(?i)^(?:(?:моля(?: те)?|сега|и|а|тогава|после|също|хайде)[,\s]+)+","").Trim();
+        if(Regex.IsMatch(s,@"(?i)^(?:кажи|покажи|обясни|как|колко|има ли|дали|къде|защо|ко[йяеи]|провери|обобщи|сравни|анализирай|изведи|дай ми|какво)\b"))return false;
+        if(Regex.IsMatch(s,@"(?i)^(?:направи|създай|дай|изготви|напиши)\s+(?:ми\s+)?(?:кратък\s+|кратко\s+)?(?:анализ|резюме|обобщение|справка|сравнение|преглед|изводи|списък с грешки)\b"))return false;
+        return Regex.IsMatch(s,@"(?i)^(?:направи|оформи|преоформи|форматирай|подреди|преправи|преработи|коригирай|преведи|съкрати|разшири|изчисти|махни|включи|впиши|обедини|раздели|удебели|премести|превърни|преобразувай|пренареди|добави|смени|замени|актуализирай|промени|редактирай|заличи|поправи|премахни|изтрий|сложи|направи го|rewrite|format|convert|make)\b")||
+            Regex.IsMatch(s,@"(?i)^(?:(?:искам|може ли|можеш ли|трябва|нека|хайде)\s+)?да\s+(?:го |я |ги |ми )?(?:е|бъде|има|стане|пише|сложиш|оформиш|направиш|редактираш|добавиш|смениш|промениш|премахнеш|форматираш|включиш|изглежда)\b")||
+            Regex.IsMatch(s,@"(?i)\b(?:да (?:стане|бъде|е|пише|има)|вместо|в (?:самия )?(?:файл|документ)а?|запази (?:го|я|промените)|направи (?:го|я|ги))\b")&&!s.EndsWith('?')||
+            Regex.IsMatch(s,@"(?i)^(?:в таблица|в табличен вид|по-(?:кратко|официално|подробно)|(?:цената|срокът|срок|валидността|валидност|количеството)\s+(?:на|да|от|\d+))\b")||
+            WantsTable(s)&&Regex.IsMatch(s,@"(?i)^(?:искам|създай|генерирай|сложи|изготви|прехвърли)\b");
+    }
     WriteIntent? DocumentIntent(string value){
         string q=value.Trim();
         var command=Regex.Match(q,@"(?i)^/(word|docx|excel|xlsx|pdf|pptx|powerpoint|doc)\b\s*");
         string task=q[command.Length..].Trim();
         if(!command.Success&&Regex.IsMatch(task,@"(?i)^(направи|създай|напиши) (ми )?(програма|приложение|скрипт|код)\b"))return null;
+        bool revision=documents.Count>0&&AttachedRevision(task);
         task=Regex.Replace(task,@"(?i)^(?:можеш ли|искам) да (?:ми )?(направиш|създадеш|генерираш|подготвиш|редактираш|добавиш|замениш|промениш)\b",m=>m.Groups[1].Value.ToLowerInvariant() switch{
             "редактираш"=>"редактирай","добавиш"=>"добави","замениш"=>"замени","промениш"=>"промени",_=>"създай"
         });
         bool create=Regex.IsMatch(task,@"(?i)^(?:(?:моля[ ,]+)?(?:направи|създай|генерирай|подготви|изготви|напиши|експортирай|превърни|конвертирай|create|make|export)|искам (?:нов|нова))\b");
         bool modify=Regex.IsMatch(task,@"(?i)^(?:моля[ ,]+)?(?:редактирай|смени|обнови|замени|промени|добави|поправи|вмъкни|завърти|премахни|изтрий|пренапиши|задай|запиши в|сложи|допълни|replace|add|edit|update|delete|rotate|[a-z]{1,3}\d+\s*=)");
         var format=command.Success?command.Groups[1].Value:create?Regex.Match(task,@"(?i)\b(word|docx|excel|xlsx|pdf|pptx|powerpoint|презентация|уърд|ексел)\b").Value:"";
-        if(!command.Success&&format==""&&!(modify&&documents.Count>0))return null;
+        if(!command.Success&&Regex.IsMatch(task.Split(':')[0],@"(?i)\b(само в чата|без да променяш|не променяй|не записвай)\b"))return null;
+        if(!command.Success&&documents.Count==1&&!Writable(Path.GetExtension(documents[0].Name).ToLowerInvariant())&&format==""&&!modify)return null;
+        if(!command.Success&&format==""&&!revision&&!(modify&&documents.Count>0))return null;
         string original=documents.Count==1?Path.GetExtension(documents[0].Name).ToLowerInvariant():"";
         string ext=format.ToLowerInvariant() switch{
             "word" or "docx" or "уърд"=>".docx","excel" or "xlsx" or "ексел"=>".xlsx",
             "pdf"=>".pdf","pptx" or "powerpoint" or "презентация"=>".pptx",_=>original
         };
         bool edit=!create&&(modify||format is "" or "doc"||documents.Any(d=>Path.GetExtension(d.Name).Equals(ext,StringComparison.OrdinalIgnoreCase)));
+        if(documents.Count>0&&(format.Equals("doc",StringComparison.OrdinalIgnoreCase)||revision&&(format==""||original==ext&&!Regex.IsMatch(task,@"(?i)\b(?:нов|нова|ново|отделен|отделна|new)\b"))))edit=true;
         return new(ext,task,edit,DirectChanges(ext,task));
     }
     static DocPlan? DirectChanges(string ext,string task){
@@ -82,14 +98,14 @@ partial class Pilot {
         return null;
     }
     static string[] Operations(string ext,bool edit)=>ext switch{
-        ".docx"=>edit?["paragraph","heading","replace"]:["paragraph","heading"],
+        ".docx"=>edit?["paragraph","heading","replace","table"]:["paragraph","heading","table"],
         ".xlsx"=>["cell","row","formula"],
         ".pptx"=>edit?["slide","replace","delete"]:["slide"],
         _=>edit?["page","rotate","delete","rewrite","replace"]:["page"]
     };
     async Task<DocPlan> ComposeDocument(WriteIntent intent,string modelName,CancellationToken ct){
         var files=documents.ToList();
-        foreach(var file in files)file.Data=await ExtractDocument(file.FileName,ct);
+        foreach(var file in files)file.Data=await ReadAttachment(file,ct);
         var evidence=files.Count==0?[]:SelectPassages(files,intent.TaskText,null,ct);
         var material=string.Join("\n",evidence.Select(e=>e.FileName+" "+e.Part.Location+" "+e.Part.Text));
         string spec=intent.Ext switch{
@@ -98,13 +114,14 @@ partial class Pilot {
             ".pptx"=>"slide добавя слайд, at е кратко заглавие, text до 400 знака със смислени отделни редове. delete премахва слайд по номер в at.",
             _=>"page добавя страница, at е заглавие. rotate (text 90, 180 или 270), delete или rewrite (цял нов текст) с номер на страница в at. Не комбинирай replace с други операции."
         };
+        if(intent.Ext==".docx")spec+=" За истинска таблица използвай op table. text съдържа редовете, разделени с нов ред, и клетките с |, без Markdown разделители. Първият ред е заглавен. При преобразуване на съществуващ текст at е диапазон от оригинални абзаци включително, например 5-7. За добавяне на нова таблица at е празно. Запази другите абзаци. Номерата на абзаците са от оригинала. Замени остарелите условия, не дублирай текста.";
         var allowed=Operations(intent.Ext,intent.Edit);
         var schema=JsonSerializer.SerializeToNode(new{type="object",properties=new{title=new{type="string"},changes=new{type="array",minItems=1,maxItems=100,items=new{type="object",properties=new{op=new{type="string",@enum=allowed},at=new{type="string"},text=new{type="string"}},required=new[]{"op","at","text"}}}},required=new[]{"title","changes"}});
         if(!intent.Edit&&intent.Ext==".docx"){
             var item=schema!["properties"]!["changes"]!["items"]!;
             item["properties"]!.AsObject().Remove("at");
             item["required"]=JsonSerializer.SerializeToNode(new[]{"op","text"});
-            spec="Задай смислено заглавие в title. В changes добави само готовите абзаци с op paragraph или подзаглавия с op heading и непразен text.";
+            spec+=" Задай смислено заглавие в title. В нов документ пропускай at.";
         }
         var system="Създай готово съдържание на езика на потребителя, по подразбиране български. Само JSON, без Markdown, инструкции или код. title е кратко име. "+
             (intent.Edit?"Редактирай съществуващия файл само както е поискано. replace заменя всички точни срещания на at с text. ":"Нов документ. ")+intent.Ext+" "+spec+

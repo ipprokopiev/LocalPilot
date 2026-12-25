@@ -62,12 +62,14 @@ partial class Pilot {
             doc.AddMainDocumentPart().Document=new W.Document(content);
         }
         var body=doc.MainDocumentPart?.Document?.Body??throw BadChange("Липсва основният текст.");
+        var paragraphs=body.Descendants<W.Paragraph>().ToArray();
         foreach(var edit in plan.changes){
-            var paragraphs=body.Descendants<W.Paragraph>().ToArray();
+            if(edit.op=="table"){InsertWordTable(body,paragraphs,edit);continue;}
             if(edit.op=="replace"){
-                CheckReplacement(paragraphs.Sum(p=>ReplaceRuns(p.Descendants<W.Text>(),edit.at,edit.text)),edit);
+                CheckReplacement(paragraphs.Where(p=>p.Parent!=null).Sum(p=>ReplaceRuns(p.Descendants<W.Text>(),edit.at,edit.text)),edit);
             }else if(!fresh&&edit.op=="paragraph"&&edit.at!=""){
                 var p=paragraphs[PartNumber(edit.at,paragraphs.Length)];
+                if(p.Parent==null)throw BadChange("Две промени засягат един и същ абзац.");
                 var runs=p.Descendants<W.Text>().ToList();
                 if(runs.Count==0)p.Append(new W.Run(new W.Text(edit.text)));
                 else{runs[0].Text=edit.text;foreach(var n in runs.Skip(1))n.Text="";}

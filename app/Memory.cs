@@ -137,8 +137,12 @@ partial class Pilot {
         if(!sameChat&&save.Checked&&b.Chat!=null&&Path.GetFileName(b.Chat)==b.Chat&&b.Chat.EndsWith(".json")){
             var file=Path.Combine(archive,b.Chat);
             if(File.Exists(file)&&!Linked(file)){
-                history=JsonSerializer.Deserialize<List<Turn>>(File.ReadAllText(file))??new();
-                current=file;foreach(var t in history)Replay(t);
+                try{
+                    history=ReadChat(file);
+                    current=file;foreach(var t in history)Replay(t);
+                }catch(Exception e)when(e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException){
+                    Say("LocalPilot","Проектът е отворен, но историята е недостъпна. "+e.Message);
+                }
             }
         }
         if(b.Last?.Plan is {} p&&(b.Last.Pending||history.LastOrDefault()?.Plan==null)){

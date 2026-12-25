@@ -3,6 +3,7 @@ using System.Text;
 
 partial class Pilot {
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
+        if(WorkspaceKey(keyData))return true;
         if(keyData!=Keys.F12)return base.ProcessCmdKey(ref msg,keyData);
         ShowReport();
         return true;

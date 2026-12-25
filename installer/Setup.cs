@@ -21,7 +21,7 @@ using System.Text;
 class Setup : Form {
  static string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
  static string root=local+@"\Programs\LocalPilot", target=root+@"\Current", dotnet=pf+@"\dotnet\dotnet.exe";
- static string[] names={"Microsoft Edge WebView2","Ollama",".NET 10 SDK и Desktop Runtime","Git за история на версиите","Qwen 3.5 · 4B   (~3,3 GB)"};
+ static string[] names={"Microsoft Edge WebView2","Ollama",".NET 10 SDK и Desktop Runtime","Git за история на версиите","Qwen 3.5 · 4B   (~3,3 GB)","Microsoft Visual C++ x64 за OCR"};
  static HttpClient http=new HttpClient{Timeout=TimeSpan.FromMinutes(30)};
  static JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=16000000};
  static string find(string file)=>new[]{local+@"\Programs",pf}.Select(d=>Path.Combine(d,file)).FirstOrDefault(File.Exists);
@@ -42,8 +42,15 @@ class Setup : Form {
  dynamic tags=json.DeserializeObject(h.GetStringAsync("http://127.0.0.1:11434/api/tags").Result);
  return ((object[])tags["models"]).Length;}}
  catch{return -1;}}
+ static bool ocrRuntime(){
+ return new[]{"msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll"}.All(name=>{
+ var path=Path.Combine(Environment.SystemDirectory,name);
+ if(!File.Exists(path))return false;
+ var v=FileVersionInfo.GetVersionInfo(path);
+ return v.FileMajorPart>14||v.FileMajorPart==14&&v.FileMinorPart>=50;
+ });}
  static bool[] scan(){
- int n=models();return new[]{edge(),n>=0||ollama()!=null,sdk(),find(@"Git\cmd\git.exe")!=null,n>0};}
+ int n=models();return new[]{edge(),n>=0||ollama()!=null,sdk(),find(@"Git\cmd\git.exe")!=null,n>0,ocrRuntime()};}
  static void verify(string path,string publisher){
  var info=new ProcessStartInfo(Environment.SystemDirectory+@"\WindowsPowerShell\v1.0\powershell.exe",
  "-NoProfile -NonInteractive -Command \"$s=Get-AuthenticodeSignature -LiteralPath $env:LP_PACKAGE; if($s.Status -ne 'Valid' -or ($s.SignerCertificate.Subject -split ', ') -notcontains ('O='+$env:LP_PUBLISHER)){exit 1};exit 0\""){UseShellExecute=false,CreateNoWindow=true};
@@ -175,7 +182,7 @@ class Setup : Form {
  }
  }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
  }
- Label status; ProgressBar bar;Button start;CheckBox[] checks=new CheckBox[5];Label[] states=new Label[5];CheckBox desktop;
+ Label status; ProgressBar bar;Button start;CheckBox[] checks=new CheckBox[names.Length];Label[] states=new Label[names.Length];CheckBox desktop;
  bool busy,done,reboot;
  volatile bool downloading,stop;
  void checkStop(){if(stop)throw new OperationCanceledException("Изтеглянето е спряно.");}
@@ -187,9 +194,9 @@ class Setup : Form {
  add(new Label{Text="LocalPilot",Font=new Font("Segoe UI Semibold",21)},76,20,242,48);
  add(new Label{Text="__VERSION__    ·    Windows x64",ForeColor=Color.SlateGray,TextAlign=ContentAlignment.MiddleRight},320,23,220,40);
  add(new Label{Text="Ще се изтеглят само липсващите избрани компоненти."},30,83,520,30);
- for(int i=0;i<5;i++){
- checks[i]=add(new CheckBox{Enabled=false,Text=names[i],Checked=i!=3},32,119+i*36,318,32);
- states[i]=add(new Label{Text="Проверка…",TextAlign=ContentAlignment.MiddleRight},354,119+i*36,184,32);}
+ for(int i=0;i<names.Length;i++){
+ checks[i]=add(new CheckBox{Enabled=false,Text=names[i],Checked=i!=3},32,113+i*31,318,30);
+ states[i]=add(new Label{Text="Проверка…",TextAlign=ContentAlignment.MiddleRight},354,113+i*31,184,30);}
  desktop=add(new CheckBox{Text="Пряк път на работния плот",Checked=true},32,306,400,30);
  status=add(new Label{ForeColor=Color.SlateGray,Text="Проверявам компютъра…"},30,350,514,55);
  bar=add(new ProgressBar{Style=ProgressBarStyle.Marquee},32,409,505,6);
@@ -234,7 +241,8 @@ class Setup : Form {
  throw new Exception("Изтеглянето на модела беше прекъснато.");}
  string url=i==0?"https://go.microsoft.com/fwlink/p/?LinkId=2124703":"https://ollama.com/download/OllamaSetup.exe",hash=null;
  if(i==2){dynamic f=sdkFile();url=f["url"];hash=f["hash"];}
- string file=Path.Combine(tmp,new[]{"MicrosoftEdgeWebView2Setup.exe","OllamaSetup.exe","dotnet-sdk.exe"}[i]);
+ if(i==5)url="https://aka.ms/vc14/vc_redist.x64.exe";
+ string file=Path.Combine(tmp,i==5?"vc_redist.x64.exe":new[]{"MicrosoftEdgeWebView2Setup.exe","OllamaSetup.exe","dotnet-sdk.exe"}[i]);
  using(var resp=http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
  using(var src=resp.EnsureSuccessStatusCode().Content.ReadAsStreamAsync().Result)
  using(var dest=File.Create(file)){
@@ -245,7 +253,7 @@ class Setup : Form {
  if(!string.Equals(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-",""),hash,StringComparison.OrdinalIgnoreCase))throw new Exception("Грешна контролна сума на .NET SDK.");
  verify(file,i==1?"Ollama Inc.":"Microsoft Corporation");
  report("Инсталирам "+title+"…");
- reboot|=run(file,new[]{"/silent /install","/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-","/install /quiet /norestart"}[i],i==2);
+ reboot|=run(file,i==5?"/install /quiet /norestart":new[]{"/silent /install","/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-","/install /quiet /norestart"}[i],i==2||i==5);
  }
  async Task execute(bool installNow){
  stop=false;busy=true;start.Enabled=desktop.Enabled=false;foreach(var c in checks)c.Enabled=false;
@@ -253,12 +261,12 @@ class Setup : Form {
  try{
  if(installNow)Directory.CreateDirectory(tmp);
  var have=await Task.Run(()=>scan());
- for(int i=0;i<5;i++){
+ for(int i=0;i<names.Length;i++){
  if(installNow&&!have[i]&&checks[i].Checked){
  states[i].Text="Инсталиране…";
  await Task.Run(()=>install(i,tmp));
  have=await Task.Run(()=>scan());
- if(!have[i]&&(!reboot||i>=3))throw new Exception("Не открих "+names[i]+" след инсталацията. Опитай отново.");}
+ if(!have[i]&&(!reboot||i==3||i==4))throw new Exception("Не открих "+names[i]+" след инсталацията. Опитай отново.");}
  states[i].Text=have[i]?(i==4?"Има модел":"Налично"):"Липсва";
  states[i].ForeColor=have[i]?Color.Teal:Color.DarkSlateBlue;
  if(!installNow){checks[i].Checked=!have[i]&&i!=3;checks[i].Enabled=i>=2&&!have[i];}
@@ -267,12 +275,12 @@ class Setup : Form {
  report("Инсталирам LocalPilot __VERSION__…");
  await Task.Run(()=>deploy());installLinks(desktop.Checked);
  done=true;start.Text="Отвори LocalPilot";report(reboot?"Инсталацията завърши. Рестартирай Windows преди първото стартиране.":"Готово! LocalPilot е инсталиран.",100);
- }else report("Инсталация за текущия потребител. За .NET и Git Windows може да поиска администраторски права.",0);
+ }else report("Инсталация за текущия потребител. За .NET, Git и Visual C++ Windows може да поиска администраторски права.",0);
  }catch(Exception ex){
  string err=ex.GetBaseException().Message;
  status.Text="Инсталацията не завърши. "+err;
  MessageBox.Show(this,err,"LocalPilot",MessageBoxButtons.OK,MessageBoxIcon.Warning);
- start.Text="Опитай отново";for(int i=2;i<5;i++)checks[i].Enabled=true;bar.Style=ProgressBarStyle.Continuous;}
+ start.Text="Опитай отново";for(int i=2;i<names.Length;i++)checks[i].Enabled=true;bar.Style=ProgressBarStyle.Continuous;}
  finally{downloading=false;busy=false;start.Enabled=!done||!reboot;desktop.Enabled=!done;try{if(Directory.Exists(tmp))Directory.Delete(tmp,true);}catch{}}
  }
  [STAThread]static int Main(string[] args){

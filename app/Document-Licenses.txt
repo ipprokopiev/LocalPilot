@@ -1,3 +1,11 @@
+Microsoft.Data.Sqlite and Microsoft.Data.Sqlite.Core 10.0.16
+Copyright (c) .NET Foundation and Contributors. MIT License (text below).
+
+SQLitePCLRaw 2.1.14
+Copyright 2014-2024 SourceGear, LLC. Apache License 2.0 (text below).
+
+SQLite is in the public domain.
+
 ExcelDataReader 3.9.0 https://github.com/ExcelDataReader/ExcelDataReader
 The MIT License (MIT)
 
