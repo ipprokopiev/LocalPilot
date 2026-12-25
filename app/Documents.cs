@@ -21,6 +21,7 @@ partial class Pilot {
         documentStrip.VisibleChanged+=(_,_)=>box.Height=documents.Count==0?142:186;
         documentStrip.Click+=(_,_)=>{
             documentMenu.Items.Clear();
+            documentMenu.Items.Add(WritingMenu());
             if(documents.Any(doc=>ScanImage(doc.Name)||doc.Name.EndsWith(".pdf",StringComparison.OrdinalIgnoreCase))){
                 ScanCommands(documentMenu);
                 documentMenu.Items.Add(new ToolStripSeparator());
@@ -55,7 +56,8 @@ partial class Pilot {
         box.Controls.Add(documentStrip);
         thumbnail.Click+=(_,_)=>{
             if(active!=null)return;
-            documentMenu.Items.Clear();ScanCommands(documentMenu);documentMenu.Show(thumbnail,0,thumbnail.Height);
+            documentMenu.Items.Clear();
+            documentMenu.Items.Add(WritingMenu());ScanCommands(documentMenu);documentMenu.Show(thumbnail,0,thumbnail.Height);
         };
         input.AllowDrop=true;
         input.DragEnter+=(_,e)=>e.Effect=active==null&&e.Data?.GetDataPresent(DataFormats.FileDrop)==true?DragDropEffects.Copy:DragDropEffects.None;
@@ -90,14 +92,10 @@ partial class Pilot {
             var image=new FileInfo(paths[0]);
             if(image.Length<=8000000&&!IsScanRequest(input.Text)){AttachPicture(File.ReadAllBytes(image.FullName),image.Name);return;}
         }
-        if(paths.Length==1&&!IsDocument(paths[0])&&Regex.IsMatch(paths[0],@"(?i)\.(cs|js|ts|py|html|css)$")){
-            if(new FileInfo(paths[0]).Length>40000)throw new IOException("До 40 KB код.");
-            input.AppendText("\r\n--- "+Path.GetFileName(paths[0])+"\r\n"+File.ReadAllText(paths[0])+"\r\n");return;
-        }
         var files=paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var next=documents.ToList();
         foreach(var path in files){
-            if(!IsDocument(path)&&!ScanImage(path))throw new IOException("Избери PDF, Office документ, текст или скан в PNG, JPG, TIFF или BMP.");
+            if(!FileInput(path))throw new IOException("Избери документ, текст, код, ZIP или скан в PNG, JPG, TIFF или BMP.");
             var file=new FileInfo(path);
             if(!file.Exists||file.Length==0||file.Length>FileLimit)throw new IOException(file.Name+" • нужен е непразен файл до 25 MB.");
             next.RemoveAll(x=>x.FileName.Equals(path,StringComparison.OrdinalIgnoreCase));

@@ -4,11 +4,29 @@ using DocumentFormat.OpenXml;
 
 partial class Pilot {
     static W.Table WordTable(string raw){
-        var rows=raw.ReplaceLineEndings("\n").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)
-            .Select(line=>line.Trim('|').Split('|',StringSplitOptions.TrimEntries))
-            .Where(row=>!row.All(cell=>Regex.IsMatch(cell,@"^:?-{2,}:?$"))).ToList();
-        if(rows.Count is <2 or >500||rows[0].Length is <2 or >12||rows.Any(r=>r.Length!=rows[0].Length))
-            throw BadChange("Таблицата трябва да има заглавен ред и еднакъв брой колони на всеки ред.");
+        if(!raw.Contains('\n')&&raw.Contains('|'))raw=raw.Replace("\\n","\n");
+        var lines=raw.ReplaceLineEndings("\n").Split('\n',StringSplitOptions.RemoveEmptyEntries)
+            .Select(s=>s.Trim(' ')).Where(s=>s.Length>0&&!s.StartsWith("~~~")&&!s.StartsWith("```")).ToArray();
+        if(lines.Length<2)throw BadChange("Таблицата изисква заглавен ред и поне един ред с данни. Раздели редовете с нов ред.");
+        var rows=new List<string[]>();
+        bool framed=lines[0].StartsWith('|')&&lines[0].EndsWith('|')&&lines[0].Length>1;
+        foreach(var line in lines){
+            string value=line;
+            if(value.Length>1&&value.StartsWith('|')&&value.EndsWith('|')&&(framed||
+                rows.Count>0&&value.Count(c=>c=='|')==rows[0].Length+1))value=value[1..^1];
+            char delimiter=value.Contains('|')?'|':value.Contains('\t')?'\t':';';
+            var cells=value.Split(delimiter,StringSplitOptions.TrimEntries);
+            if(cells.All(cell=>Regex.IsMatch(cell,@"^:?-{2,}:?$")))continue;
+            if(rows.Count==0&&cells.Length is <2 or >12)throw BadChange("Заглавният ред трябва да съдържа от 2 до 12 колони, разделени с |.");
+            if(rows.Count>0&&cells.Length!=rows[0].Length){
+                int width=rows[0].Length;
+                if(width>2&&cells.Length==2&&Regex.IsMatch(cells[0],@"(?i)^(общо|крайна сума|сума|total|subtotal|ддс)\b")){
+                    cells=[cells[0],..Enumerable.Repeat("",width-2),cells[1]];
+                }else throw BadChange($"Ред {rows.Count+1} на таблицата има {cells.Length} клетки вместо {width}. Използвай {width-1} разделителя |. Отдели поясненията в абзац.");
+            }
+            rows.Add(cells);
+        }
+        if(rows.Count is <2 or >500)throw BadChange("Таблицата изисква заглавие и между 1 и 499 реда с данни.");
         var props=new W.TableProperties(new W.TableWidth{Type=W.TableWidthUnitValues.Pct,Width="5000"},
             new W.TableCellMarginDefault(new W.TopMargin{Width="90",Type=W.TableWidthUnitValues.Dxa},
                 new W.TableCellLeftMargin{Width=140,Type=W.TableWidthValues.Dxa},

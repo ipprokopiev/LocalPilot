@@ -58,6 +58,7 @@ partial class Pilot
     async Task RunCore(string? search = null, string? sources = null)
     {
         if (active != null) { Diagnostics.StopRequested(); active.Cancel(); return; }
+        if(search==null&&!resuming&&input.Text.Trim().Equals("/files",StringComparison.OrdinalIgnoreCase)){input.Clear();Say("LocalPilot",FileHelp);return;}
         if (search == null && !resuming && PrepareScan()) return;
         if(search==null&&!resuming&&photo==null&&documents.Count==0&&RestoreEditTarget(input.Text))return;
         if (search == null && (documents.Count != 0 || !resuming && photo == null && DocumentIntent(input.Text) != null))

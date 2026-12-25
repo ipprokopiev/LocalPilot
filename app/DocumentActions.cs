@@ -7,7 +7,7 @@ partial class Pilot {
     static bool WrittenFile(string path){
         try{
             return Path.GetDirectoryName(Path.GetFullPath(path))==WrittenFolder&&Path.GetFileName(path).StartsWith("LP-",StringComparison.Ordinal)
-                &&Writable(Path.GetExtension(path))&&File.Exists(path)&&!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+                &&FileOutput(Path.GetExtension(path))&&File.Exists(path)&&!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
         }catch{return false;}
     }
     bool RestoreEditTarget(string text){
@@ -34,34 +34,42 @@ partial class Pilot {
             if(command=="editDoc"){
                 if(active!=null){Inform("Изчакай текущата задача.");return;}
                 if((photo!=null||documents.Any(d=>d.FileName!=path))&&!AskUser(Notice.Info,"Да сменя ли прикачените файлове?","Ще остане само избраният файл.","Продължи",path))return;
-                AttachFiles([path]);if(input.TextLength==0){input.Text="/doc ";input.SelectionStart=input.TextLength;}input.Focus();return;
+                AttachFiles([path]);if(input.TextLength==0){input.Text=Writable(Path.GetExtension(path))?"/doc ":"";input.SelectionStart=input.TextLength;}input.Focus();return;
             }
             if(command=="showDoc")Process.Start(new ProcessStartInfo("explorer.exe","/select,\""+path+"\""){UseShellExecute=true});
+            if(command=="openDoc"&&Plain(Path.GetExtension(path))&&!Delimited(Path.GetExtension(path))){Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"notepad.exe")){UseShellExecute=false,ArgumentList={path}});return;}
             if(command=="openDoc")Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
         }catch(Exception e){Inform(e.Message,true);}
     }
     ToolStripMenuItem WritingMenu(){
-        var menu=new ToolStripMenuItem("Създай документ");
+        var menu=new ToolStripMenuItem("Файлове");
         foreach(var (label,cmd) in new[]{("Word","word"),("Excel","excel"),("PDF","pdf"),("PowerPoint","pptx")})
             menu.DropDownItems.Add(label,null,(_,_)=>{
                 if(active!=null)return;
                 input.Text="/"+cmd+" създай "+input.Text;
                 input.SelectionStart=input.TextLength;input.Focus();
             });
+        foreach(var group in FileCommands.GroupBy(x=>x.Group)){
+            var submenu=new ToolStripMenuItem(group.Key);
+            foreach(var entry in group)submenu.DropDownItems.Add(entry.Label,null,(_,_)=>UseFileCommand(entry.Prefix));
+            menu.DropDownItems.Add(submenu);
+        }
         return menu;
     }
     static string DescribeChange(DocChange change){
         var label=change.op switch{
             "replace"=>"Замени навсякъде","page"=>"Добави страница","slide"=>"Добави слайд","rotate"=>"Завърти страница",
             "delete"=>"Изтрий","rewrite"=>"Пренапиши страница","heading"=>"Заглавие","cell"=>"Клетка","formula"=>"Формула",
+            "tool"=>"Операция","content"=>"Съдържание","append"=>"Добави в края","remove"=>"Изтрий редове","lines"=>"Промени редове","insert"=>"Вмъкни преди ред",
             "table"=>change.at==""?"Добави таблица":"Замени с таблица абзаци","row"=>"Ред",_=>"Абзац"
         };
         return label+(change.at==""?"":"  „"+change.at+"“")+(change.text==""?"":"  →  "+change.text);
     }
     async Task WriteFromChat(WriteIntent intent,string question,string name,CancellationToken ct){
         var (ext,task,edit,direct)=intent;
+        if(direct?.changes is [{op:"tool"} tool]){await ProcessFiles(ext,question,tool,ct);return;}
         if(!Writable(ext)||edit&&(documents.Count!=1||!Path.GetExtension(documents[0].Name).Equals(ext,StringComparison.OrdinalIgnoreCase)))
-            throw BadChange("За редакция прикачи само един DOCX, XLSX, PPTX или PDF в избрания формат. За нов файл напиши например /word създай отчет.");
+            throw BadChange("За редакция прикачи един файл в избрания формат. Виж „Файлове“ за поддържаните операции. За нов файл напиши например /word създай отчет.");
         if(task==""){Say("LocalPilot","Опиши какво да съдържа файлът след командата или прикачи документ и опиши промяната.");return;}
         string? path=edit?documents[0].FileName:null;
         using var original=path==null?null:new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
@@ -97,7 +105,7 @@ partial class Pilot {
                     throw BadChange("Моделът не предложи действителна таблица. Не съм записал непълна редакция.");
                 if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
                 string written=WrittenText(plan,edit);
-                languageNote=LanguageIssue(written,task);
+                languageNote=Prose(ext)?LanguageIssue(written,task):"";
                 if(direct==null&&languageNote!="")throw BadChange(languageNote);
                 status.Text="Проверявам документа преди запис…";
                 using var data=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new WriteJob(bytes,plan,task)));
@@ -106,7 +114,7 @@ partial class Pilot {
                     status.Text="Сверявам редакцията със задачата…";
                     await ReviewWordEdit(name,task,plan,result.Output!,ct);
                 }
-                if(direct==null&&System.Text.RegularExpressions.Regex.IsMatch(written,@"\p{L}{2,}[\s,]+\p{L}{2,}")){
+                if(direct==null&&Prose(ext)&&System.Text.RegularExpressions.Regex.IsMatch(written,@"\p{L}{2,}[\s,]+\p{L}{2,}")){
                     status.Text="Проверявам езика, правописа и граматиката…";
                     try{
                         languageNote=await Proofread(name,written,task,ct);
@@ -122,8 +130,12 @@ partial class Pilot {
                 Say("LocalPilot",$"Поправям предложението за {ext.TrimStart('.').ToUpperInvariant()} · {attempt+1}/3 · {feedback}",step:true);
             }
         }
+        await SaveDocumentCopy(ext,question,plan,path,result,languageNote,ct);
+    }
+    async Task SaveDocumentCopy(string ext,string question,DocPlan plan,string? path,ReadResult result,string languageNote,CancellationToken ct){
+        bool edit=path!=null;
         string title=edit?Path.GetFileNameWithoutExtension(path)!:plan.title;
-        if(edit&&title.StartsWith("LP-")&&title.Length>26)title=System.Text.RegularExpressions.Regex.Replace(title,@"^LP-(.*)-\d{8}-\d{6}-[a-f0-9]{8}$","$1");
+        if(title.StartsWith("LP-")&&title.Length>26)title=System.Text.RegularExpressions.Regex.Replace(title,@"^LP-(.*)-\d{8}-\d{6}-[a-f0-9]{8}$","$1");
         title=new string(title.Where(c=>char.IsLetterOrDigit(c)||c is ' ' or '-' or '_').Take(48).ToArray()).Trim();
         if(title=="")title="Документ";
         string destination=Path.Combine(WrittenFolder,$"LP-{title}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}{ext}");

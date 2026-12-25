@@ -125,6 +125,12 @@ partial class Pilot {
         public DocData Read(Stream stream,string ext){
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             switch(ext){
+                case ".zip":
+                    using(var archive=new ZipArchive(stream,ZipArchiveMode.Read,true)){
+                        ValidateZip(archive);
+                        foreach(var entry in archive.Entries)Add("файл",entry.FullName+" • "+entry.Length+" B");
+                    }
+                    break;
                 case ".pdf":ReadScans(stream,true);break;
                 case var image when ScanImage("a"+image):ReadScans(stream,false);break;
                 case ".xlsx":case ".xls":case ".xlsb":case ".xlsm":case ".csv":case ".tsv":Workbook(stream,ext);break;

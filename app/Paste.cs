@@ -11,6 +11,7 @@ partial class Pilot {
         thumbnail.Visible=false;removePhoto.Visible=false;
     }
 
+    string photoName="Снимка.png";
     void AttachPicture(byte[] bytes,string label){
         if(bytes.Length>8000000)throw new IOException("Снимката е над 8 MB. Избери по-малка снимка.");
         using var buffer=new MemoryStream(bytes);
@@ -18,6 +19,7 @@ partial class Pilot {
         var ratio=Math.Min(1,150d/Math.Max(image.Width,image.Height));
         var small=new Bitmap(image,Math.Max(1,(int)(image.Width*ratio)),Math.Max(1,(int)(image.Height*ratio)));
         ClearAttachment();
+        photoName=ScanImage(label)?Path.GetFileName(label):"Снимка.png";
         photo=Convert.ToBase64String(bytes);
         thumbnail.Image=small;thumbnail.Visible=true;removePhoto.Visible=true;
         removePhoto.Enabled=true;pilotWeb.Visible=false;
@@ -32,7 +34,7 @@ partial class Pilot {
         try{
             var data=read();
             if(data==null)return;
-            if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] docs&&docs.Any(d=>IsDocument(d)||ScanImage(d))){
+            if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] docs&&docs.Any(FileInput)){
                 e.SuppressKeyPress=true;AttachFiles(docs);return;
             }
             if(data.GetDataPresent(DataFormats.FileDrop)&&data.GetData(DataFormats.FileDrop) is string[] files&&

@@ -11,7 +11,7 @@ partial class Pilot
         void Add(string title, Action fn) => commands.Add(title, "Чат", fn);
         Add("Прикачи файл", () =>
         {
-            using var f = new OpenFileDialog { Multiselect = true, Filter = "Документи, код и снимки|" + DocumentPatterns + ";*.cs;*.js;*.ts;*.py;*.html;*.css;" + ScanPatterns + "|Документи|" + DocumentPatterns + "|Снимки и сканове|" + ScanPatterns };
+            using var f = new OpenFileDialog { Multiselect = true, Filter = "Документи, код и снимки|" + DocumentPatterns + ";" + FilePatterns + ";" + ScanPatterns + "|Документи|" + DocumentPatterns + "|Снимки и сканове|" + ScanPatterns };
             if (f.ShowDialog() != DialogResult.OK) return;
             AttachFiles(f.FileNames);
         });
@@ -38,6 +38,7 @@ partial class Pilot
         Add("Редактирай въпроса", () => { if (history.Count >= 2) input.Text = history[^2].content; input.Focus(); });
         Add("Експорт", () => { using var f = new SaveFileDialog { Filter = "Markdown|*.md", FileName = "Chat.md" }; if (f.ShowDialog() == DialogResult.OK) File.WriteAllText(f.FileName, log.Text); });
         input.MaxLength = 200000;
+        foreach(var entry in FileCommands)commands.Add(entry.Label, "Файлове",()=>UseFileCommand(entry.Prefix));
         commands.Add("Памет и контекст", "Настройки", OpenContext);
         commands.Add("База знания", "Библиотека", ShowKnowledge);
         commands.Add("Моите проекти", "Проекти", ShowProjects);

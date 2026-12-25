@@ -15,7 +15,7 @@ partial class Pilot {
         Console.WriteLine("PASS "+what);
     }
     static void ValidateWritten(string file){
-        if(file.EndsWith(".pdf"))return;
+        if(Path.GetExtension(file) is not (".docx" or ".xlsx" or ".pptx"))return;
         using OpenXmlPackage pkg=Path.GetExtension(file) switch{
             ".docx"=>WordprocessingDocument.Open(file,false),
             ".xlsx"=>SpreadsheetDocument.Open(file,false),
@@ -27,6 +27,7 @@ partial class Pilot {
     internal static void TestWriting(){
         var first=RenderDocument(".pdf",new(null,new("Тест",[new("page","","Първи")])));
         RenderDocument(".pdf",new(first,new("Тест",[new("replace","Първи","Втори")])));
+        CombinePages([new("a.pdf",first),new("b.pdf",first)],null);
         root=Directory.CreateTempSubdirectory("LP-write-").FullName;
         using var form=new Pilot();Exception? error=null;
         form.Shown+=async(_,_)=>{
@@ -56,6 +57,74 @@ partial class Pilot {
                     CheckWritten(parsed.Parts.Any(p=>p.Text.Contains(expected)),message+" "+string.Join(" ",parsed.Parts.Select(p=>p.Text)).Substring(0,Math.Min(40,parsed.Parts[0].Text.Length)));
                     return path;
                 }
+                var textPath=await Send("/txt текст: Здравей\nВтори","Втори");
+                var newText=await Send("/doc замени ред 2: Промяна","Промяна");
+                CheckWritten(File.ReadAllText(textPath).EndsWith("Втори"),"original preserved");
+                form.AttachFiles([textPath]);await Send("/diff","Промяна");
+                form.ClearAttachment();
+                await Send("/json данни: {\"id\":1}","id");
+                await Send("/doc замени „1“ с „2“","2");
+                form.ClearAttachment();
+                var csv=await Send("/csv данни: Име|Цена\nКафе|12","Кафе");
+                await Send("/doc B2=15","15");
+                await Send("/convert xlsx","Кафе");
+                await Send("преобразувай в csv","15");
+                form.input.Text="/chart";await form.Run();
+                using(var chart=Image.FromFile(form.history.Last().Document!))CheckWritten(chart.Width==1400,"chart");
+                form.ClearAttachment();form.AttachFiles([csv]);
+                await Send("/convert json","12");
+                await Send("/convert tsv","Кафе");
+                await Send("/convert word","Кафе");
+                form.AttachFiles([textPath]);await Send("/zip",Path.GetFileName(textPath));
+                var unpack=await Send("/unzip "+Path.GetFileName(textPath),"Втори");
+                CheckWritten(File.ReadAllBytes(textPath).SequenceEqual(File.ReadAllBytes(unpack)),"ZIP byte equality");
+                form.ClearAttachment();
+                await Send("/py код: print(123)","print");
+                await Send("/doc добави накрая: print(456)","456");
+                await Send("/convert docx","456");
+                await Send("/convert pdf","456");
+                var second=Path.Combine(root,"other.pdf");File.WriteAllBytes(second,first);
+                form.AttachFiles([second]);await Send("/merge","Първи");
+                await Send("/pages 2","Първи");
+                form.ClearAttachment();
+                using(var bitmap=new Bitmap(90,60)){
+                    using var png=new MemoryStream();bitmap.Save(png,System.Drawing.Imaging.ImageFormat.Png);
+                    form.AttachPicture(png.ToArray(),"test.png");
+                    foreach(var (cmd,w,h) in new[]{("/resize 60x60",60,40),("/crop 0 0 30 20",30,20),("/rotate 90",20,30),("/convert jpg",20,30)}){
+                        form.input.Text=cmd;await form.Run();
+                        using var picture=Image.FromFile(form.history.Last().Document!);
+                        CheckWritten(picture.Width==w&&picture.Height==h,cmd);
+                    }
+                    var photoPdf=RunFileTool(".pdf",new("tool","convert","pdf"),[new("a.png",png.ToArray())]);
+                    CheckWritten(photoPdf.Length>100,"photos pdf");
+                }
+                foreach(var (ext,value) in new[]{(".json","{"),(".xml","<!DOCTYPE a><a/>"),(".csv","a,b\n1"),(".csv","a,b\n=SUM(A1),3")}){
+                    try{WritePlain(ext,null,new("test",[new("content","",value)]));throw new Exception("accepted invalid "+ext);}
+                    catch(InvalidDataException){CheckWritten(true,"invalid "+ext);}
+                }
+                try{RunFileTool(".txt",new("tool","unzip","../test.txt"),[new("a.zip",[])]);throw new Exception("traversal");}
+                catch(InvalidDataException){CheckWritten(true,"zip traversal rejected");}
+                form.ClearAttachment();form.ClearChat();
+                const string offerRequest="създай ми нова оферта в word от изотбг за 10 броя бял пла по 5 евро без ддс и 20 броя черен пла по 6,5 евро";
+                var offerPath=await Send(offerRequest,"180,00 €");
+                using(var doc=WordprocessingDocument.Open(offerPath,false)){
+                    var body=doc.MainDocumentPart!.Document!.Body!;
+                    var rows=body.Elements<DocumentFormat.OpenXml.Wordprocessing.Table>().Single()
+                        .Elements<DocumentFormat.OpenXml.Wordprocessing.TableRow>()
+                        .Select(r=>r.Elements<DocumentFormat.OpenXml.Wordprocessing.TableCell>().Select(c=>c.InnerText).ToArray()).ToArray();
+                    CheckWritten(rows.Length==3&&rows[1].SequenceEqual(["Бял PLA","10","5,00 €","50,00 €"])&&
+                        rows[2].SequenceEqual(["Черен PLA","20","6,50 €","130,00 €"])&&body.InnerText.Contains("ИЗОТБГ")&&
+                        body.InnerText.Contains("Общо без ДДС: 180,00 €"),"verified both lines, supplier, net total");
+                }
+                if(Environment.GetEnvironmentVariable("LP_TEST_EXPORT") is string export)File.Copy(offerPath,export,true);
+                form.ClearChat();
+                CheckWritten(ItemizedWordOffer("Създай оферта за 3 бр. А по 1,20 евро, 4 бр. Б по 2,10 евро и 5 бр. В по 3 евро")!.changes.Any(x=>x.text=="Общо: 27,00 €"),"three products");
+                CheckWritten(ItemizedWordOffer(offerRequest.Replace("6,5 евро","6,5 лв"))==null&&
+                    ItemizedWordOffer(offerRequest+" и 2 броя лепило")==null,"reject mixed currencies or incomplete items");
+                CheckWritten(WordTable("|А|Б|В|\n|---|---|---|\n|1|2||\n|Общо|3|").Descendants<DocumentFormat.OpenXml.Wordprocessing.TableCell>().Count()==9,"empty cell and short total");
+                CheckWritten(WordTable("А\tБ\n1\t2").InnerText=="АБ12","tab-delimited table");
+                try{WordTable("А|Б|В\n1|2");throw new Exception("accepted missing column");}
+                catch(InvalidDataException ex){CheckWritten(ex.Message.Contains("Ред 2"),"specific invalid row");}
                 const string bulgarian="Създай документ за клиента";
                 CheckWritten(LanguageIssue("бял SUNLU PLA филament",bulgarian).Contains("филament"),"mixed alphabets");
                 CheckWritten(LanguageIssue("SUNLU PLA High-Speed White 1,75 mm\nБял филамент • https://пример.bg/PLA",bulgarian)=="","brands, units and URL");
@@ -156,6 +225,8 @@ partial class Pilot {
                 if(Environment.GetEnvironmentVariable("LP_TEST_MODEL") is string model){
                     form.model.SelectedItem=model;
                     CheckWritten(form.Pick(Job.Summary)==model,"real model selected");
+                    await Send("/py създай Python функция double_value, която удвоява аргумента си","double_value");
+                    form.ClearAttachment();
                     var generated=await Send("Създай Word файл с оферта за 100 броя бял SUNLU PLA филамент на цена 10 евро за брой без ДДС. Посочи количеството, единичната цена и общата сума на отделни редове.","100");
                     await ReopenOffer(generated);
                 }

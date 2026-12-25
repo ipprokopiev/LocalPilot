@@ -4,11 +4,12 @@ using System.Text.Json;
 
 partial class Pilot {
     sealed record ReadResult(DocData? Data,string? Error,byte[]? Output=null);
-    sealed record WriteJob(byte[]? Source,DocPlan Plan,string Request="");
+    sealed record FilePart(string Name,byte[] Data);
+    sealed record WriteJob(byte[]? Source,DocPlan Plan,string Request="",FilePart[]? Files=null);
     static void DocumentWorker(string ext,bool write=false){
         ReadResult result;
         try{
-            if(!IsDocument("a"+ext)&&!ScanImage("a"+ext))throw new InvalidDataException("Неподдържан формат.");
+            if(!FileInput("a"+ext))throw new InvalidDataException("Неподдържан формат.");
             using var input=Console.OpenStandardInput();
             using var data=new MemoryStream();
             var buffer=new byte[65536];int read;
