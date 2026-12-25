@@ -134,13 +134,15 @@ partial class Pilot
     void WorkspaceFooter(Panel footer)
     {
         resourceBar.Dock = usageButton.Dock = DockStyle.None;
-        footer.Controls.AddRange([usageButton, resourceBar]);
+        contextKey.Font=F(13,true);contextKey.ForeColor=Color.FromArgb(86,55,171);contextKey.BackColor=Color.FromArgb(242,239,255);
+        footer.Controls.AddRange([usageButton, resourceBar,contextKey]);
         void Arrange()
         {
             int w = footer.Width;
-            bool row = w >= 695;
+            bool row = w >= 792;
             footer.Height = row ? 32 : 55;
-            usageButton.SetBounds(0, 1, row ? w * 46 / 100 : w, 26);
+            contextKey.SetBounds(0,1,128,27);
+            usageButton.SetBounds(131, 1, Math.Max(1,(row ? w * 55 / 100 : w)-131), 26);
             resourceBar.SetBounds(row ? usageButton.Right : 0, row ? 1 : 27, row ? w - usageButton.Width : w, 26);
         }
         footer.Resize += (_, _) => Arrange(); Arrange();

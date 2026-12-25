@@ -15,7 +15,7 @@ partial class Pilot {
     static bool ValidSource(FileInfo f)=>!f.FullName.StartsWith(@"\\")&&f.Exists&&
         (f.Attributes&(FileAttributes.ReparsePoint|FileAttributes.Offline))==0&&
         (IsDocument(f.Name)||ScanImage(f.Name))&&f.Length is >0 and <=FileLimit;
-    sealed class KnowledgeStore:IDisposable {
+    sealed partial class KnowledgeStore:IDisposable {
         readonly SqliteConnection db;
         public KnowledgeStore(){
             Directory.CreateDirectory(root);
@@ -24,6 +24,7 @@ partial class Pilot {
                 db.Open();
                 using var init=Command("""
                     PRAGMA secure_delete=ON;
+                    CREATE TABLE IF NOT EXISTS embeddings(model TEXT,source INTEGER,part INTEGER,vector BLOB,PRIMARY KEY(model,source,part));
                     CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT UNIQUE,bytes INTEGER,modified INTEGER,parts INTEGER,note TEXT);
                     CREATE VIRTUAL TABLE IF NOT EXISTS snippets USING fts5(body,title,location UNINDEXED,file_id UNINDEXED);
                     INSERT INTO snippets(snippets,rank) VALUES('secure-delete',1);
@@ -43,7 +44,7 @@ partial class Pilot {
             return result;
         }
         void Drop(long id,SqliteTransaction tx){
-            using var del=Command("DELETE FROM snippets WHERE file_id=$id; DELETE FROM files WHERE id=$id",tx);
+            using var del=Command("DELETE FROM embeddings WHERE source=$id; DELETE FROM snippets WHERE file_id=$id; DELETE FROM files WHERE id=$id",tx);
             del.Parameters.AddWithValue("$id",id);del.ExecuteNonQuery();
         }
         public void Remove(IEnumerable<long> ids){
@@ -119,8 +120,9 @@ partial class Pilot {
     }
     async Task AnswerKnowledge(string query,bool direct,string name,CancellationToken ct){
         status.Text="Търся в базата знания…";
-        var (hits,stale)=await Task.Run(()=>{using var store=new KnowledgeStore();return store.Search(query,ct);},ct);
-        string info="База знания · "+hits.Count+(hits.Count==1?" откъс":" откъса");
+        var (hits,stale,method)=await Retrieve(query,!direct,ct);
+        ShowSources([],hits,"",method);
+        string info="База знания · "+method+" · "+hits.Count+(hits.Count==1?" откъс":" откъса");
         if(stale!=0)info+="\nПропуснати променени или недостъпни файлове · "+stale+". Обнови базата знания.";
         string request=(direct?"/kbfind ":"/kb ")+query;
         if(hits.Count==0||direct){

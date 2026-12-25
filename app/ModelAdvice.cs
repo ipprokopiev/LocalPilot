@@ -5,7 +5,7 @@ partial class Pilot {
         string size=item.Size.Split('–')[^1];
         long bytes=(long)(double.Parse(size.Split(' ')[0].Replace(',','.'),CultureInfo.InvariantCulture)*(size.EndsWith("MB")?1e6:1e9));
         string id=item.Id;
-        var caps=new HashSet<string>{"completion"};
+        var caps=new HashSet<string>{id.StartsWith("embeddinggemma")?"embedding":"completion"};
         if(id.StartsWith("qwen3.5:")||id is "gemma3:4b" or "gemma3:12b")caps.Add("vision");
         if(id.StartsWith("qwen3.5:")||id.StartsWith("deepseek-r1:")||id=="gpt-oss:20b")caps.Add("thinking");
         if(id.StartsWith("qwen")||id.StartsWith("llama3.2:")||id=="gpt-oss:20b")caps.Add("tools");

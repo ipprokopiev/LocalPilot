@@ -249,6 +249,7 @@ partial class Pilot {
         string info=$"Подбрани откъси · {evidence.Count} от {count}";
         if(evidence.Count<count)info+=" · отговорът е по извадка";
         if(warnings.Count>0)info+="\n"+string.Join("\n",warnings);
+        ShowSources([],evidence,"","Прикачени документи");
         Say("LocalPilot",info);
         await ReplyWithEvidence(question,name,ct,evidence,info,question+"\n📎 "+string.Join(", ",files.Select(f=>f.Name)),false);
     }

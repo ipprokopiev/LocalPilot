@@ -7,6 +7,10 @@ partial class Pilot
     async Task Run(string? search = null, string? sources = null)
     {
         string original = input.Text;
+        watchStop?.Cancel();
+        if(active==null&&!original.Trim().Equals("/memory",StringComparison.OrdinalIgnoreCase)&&!original.Trim().Equals("/памет",StringComparison.OrdinalIgnoreCase)){
+            contextReport="";contextChat=ChatKey;DrawUsage();
+        }
         var route = RequestRouter.Decide(original, active != null, search != null || resuming);
         switch (route.Target)
         {
@@ -20,6 +24,7 @@ partial class Pilot
             case EntryPoint.Schedule: input.Clear(); ShowSchedules(this, route.Argument); return;
             case EntryPoint.Skills: input.Clear(); ShowSkills(this); return;
         }
+        if(MemoryCommand(original))return;
         LocalSkill? skill; string task;
         try { (skill, task) = ResolveSkill(ReadSkills(), original); }
         catch (Exception ex)
@@ -181,9 +186,17 @@ partial class Pilot
             }
             if (sources != null) { job = Job.Web; name = SelectForLoad(Pick(Job.Web) ?? name, job); assignedName = name; SyncPicker(); }
             bool tools = job == Job.PC && sources == null;
+            bool enrich=sources==null&&!tools&&submittedPhoto==null;
+            int capacityHint=UsageRows().LastOrDefault(r=>r.Model==name&&r.Capacity>0)?.Capacity??8192;
+            int budget=Math.Clamp(capacityHint*2-3000-question.Length,1600,20000);
+            var scope=enrich?ActiveScope:null;
+            var prior=await Task.Run(()=>CompactHistory(history,question,budget,enrich&&contextOptions.Summarize,scope),ct);
+            var recall=enrich?await RecallContext(question,name,prior.Summary,ct):new Recall("",[],false);
+            string project=enrich&&book!=null?ProjectContext():"";
+            var context=string.Join("\n",new[]{project,recall.Material}.Where(x=>x!=""));
+            using var privateScope=recall.Private?new RecoveryScope([],job,_=>{}).Activate():null;
             var requestContext = new ConversationRequest(question, submittedPhoto, sources,
-               sources == null && book != null && submittedPhoto == null && !tools ? ProjectContext() : null, tools,
-               history.TakeLast(12).Where(t => !t.KnowledgeOnly).Select(t => (t.role, t.content)).ToArray());
+               context.Length==0?null:context,tools,prior.Recent);
             var conversation = new ConversationEngine((messages, actions, stream, token) => Ask(name, messages, actions, token, stream), Act);
             var response = await conversation.Respond(requestContext, chunk =>
             {
@@ -194,7 +207,14 @@ partial class Pilot
             if (!tools) { Post(new { kind = "end" }); log.AppendText("\n\n"); }
             if (response.Answer != null)
             {
-                history.Add(new("user", question)); history.Add(new("assistant", response.Answer)); Persist();
+                var resultText=response.Answer;
+                if(recall.Hits.Count>0){
+                    var sourcesNote=SourceList(recall.Hits,response.Answer);
+                    resultText+=sourcesNote;Say("ИЗТОЧНИЦИ",sourcesNote.Trim());
+                }
+                var retain=recall.Private&&recall.Hits.Count==0?scope:null;
+                history.Add(new("user",question,KnowledgeOnly:recall.Private,MemoryScope:retain));
+                history.Add(new("assistant",resultText,KnowledgeOnly:recall.Private,MemoryScope:retain));Persist();
             }
             if (response.LimitReached) Say("ПАУЗА", "Достигнати са 10 стъпки.");
         }

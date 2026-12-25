@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 partial class Pilot {
     record ModelOffer(string Id,string Size,string Purpose);
     static readonly ModelOffer[] offers=[
+        new("embeddinggemma:latest","0,62 GB","Семантично търсене в базата знания"),
         new("qwen3.5:4b","3,3–4 GB","Чат, документи, снимки и инструменти"),
         new("qwen2.5-coder:7b","4,7 GB","Програмиране и поправки в код"),
         new("llama3.2:3b","2 GB","Разговори, превод и обобщаване"),

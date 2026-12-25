@@ -93,6 +93,7 @@ partial class Pilot {
         var all=UsageRows();string key=ChatKey;
         var chatRows=all.Where(r=>r.Chat==key).ToArray();
         var last=chatRows.LastOrDefault();
+        DrawContext(last);
         var task=chatRows.Where(r=>r.TaskId==last?.TaskId).ToArray();
         long today=all.Where(r=>r.Day==DateTime.Today).Sum(r=>r.Total);
         var percent=last is {Capacity:>0}?100d*last.Total/last.Capacity:0;

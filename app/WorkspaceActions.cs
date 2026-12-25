@@ -38,6 +38,7 @@ partial class Pilot
         Add("Редактирай въпроса", () => { if (history.Count >= 2) input.Text = history[^2].content; input.Focus(); });
         Add("Експорт", () => { using var f = new SaveFileDialog { Filter = "Markdown|*.md", FileName = "Chat.md" }; if (f.ShowDialog() == DialogResult.OK) File.WriteAllText(f.FileName, log.Text); });
         input.MaxLength = 200000;
+        commands.Add("Памет и контекст", "Настройки", OpenContext);
         commands.Add("База знания", "Библиотека", ShowKnowledge);
         commands.Add("Моите проекти", "Проекти", ShowProjects);
         commands.Add("Версии и Git", "Проекти", ShowVersions);

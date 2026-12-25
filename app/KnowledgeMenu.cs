@@ -1,19 +1,20 @@
 partial class Pilot {
-    static string[] KnowledgeFolder(string path,CancellationToken ct){
+    static string[] KnowledgeFolder(string path,CancellationToken ct,bool emptyAllowed=false){
         if(path.StartsWith(@"\\")||File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
             throw new IOException("Избери локална папка без пренасочване.");
         var opts=new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,
             AttributesToSkip=FileAttributes.Hidden|FileAttributes.System|FileAttributes.ReparsePoint|FileAttributes.Offline};
         var paths=Directory.EnumerateFiles(path,"*",opts).Where(f=>{
             ct.ThrowIfCancellationRequested();
-            return !Path.GetFileName(f).StartsWith("~$")&&(IsDocument(f)||ScanImage(f));
+            return !(Path.GetFileName(f).Equals("context-options.json",StringComparison.OrdinalIgnoreCase)&&Path.GetDirectoryName(f)!.Equals(root,StringComparison.OrdinalIgnoreCase))&&!Path.GetFileName(f).StartsWith("~$")&&(IsDocument(f)||ScanImage(f));
         }).Take(501).ToArray();
         if(paths.Length>500)throw new IOException("Избери по-малка папка с до 500 документа.");
-        if(paths.Length==0)throw new IOException("Няма поддържани документи или сканове в тази папка.");
+        if(!emptyAllowed&&paths.Length==0)throw new IOException("Няма поддържани документи или сканове в тази папка.");
         return paths;
     }
     void ShowKnowledge(){
         if(active!=null)return;
+        watchStop?.Cancel();
         using var d=ScheduleSheet(this,"База знания",652);
         var count=ScheduleLabel(d,"",351,23,308,15,true);count.TextAlign=ContentAlignment.MiddleRight;count.ForeColor=Color.Teal;
         ScheduleLabel(d,"Текстът се пази локално. За точна фраза използвай двойни кавички.",26,58,690);
@@ -91,6 +92,8 @@ partial class Pilot {
                     catch(Exception e)when(e is not OperationCanceledException){issues.Add(path+"\n"+e.Message);}
                 }
             }
+            if(contextOptions.Excluded.Any(x=>paths.Contains(x,StringComparer.OrdinalIgnoreCase)))
+                StoreOptions(contextOptions with{Excluded=contextOptions.Excluded.Except(paths,StringComparer.OrdinalIgnoreCase).ToArray()});
             Sources();
             message.Text=$"Обновени {changed}   ·   Без промяна {paths.Length-changed-issues.Count}   ·   Грешки {issues.Count}";
             if(issues.Count>0)Preview(string.Join("\n\n",issues));
@@ -118,15 +121,19 @@ partial class Pilot {
             var ids=list.SelectedItems.Cast<ListViewItem>().Select(row=>((KFile)row.Tag!).Id).ToArray();
             using var confirm=DialogView(Notice.Replace,"Премахване от базата","Оригиналите и вече записаните разговори остават. Избрани файлове · "+ids.Length,"Премахни");
             if(confirm.ShowDialog(d)!=DialogResult.OK)return;
-            await Work(async ct=>{await Task.Run(()=>{using var store=new KnowledgeStore();store.Remove(ids);},ct);Sources();});
+            await Work(async ct=>{
+                var excluded=files.Where(f=>ids.Contains(f.Id)&&contextOptions.Folders.Any(dir=>UnderFolder(f.Path,dir))).Select(f=>f.Path);
+                StoreOptions(contextOptions with{Excluded=contextOptions.Excluded.Union(excluded,StringComparer.OrdinalIgnoreCase).ToArray()});
+                await Task.Run(()=>{using var store=new KnowledgeStore();store.Remove(ids);},ct);Sources();
+            });
         };
         find.Click+=async(_,_)=>await Work(async ct=>{
             string text=query.Text.Trim();
             if(text==""){Sources();return;}
             message.Text="Търся в базата знания…";
-            var result=await Task.Run(()=>{using var store=new KnowledgeStore();return store.Search(text,ct);},ct);
+            var result=await Retrieve(text,true,ct);
             Preview(result.Hits.Count==0?"Няма съвпадения.":KnowledgeText(result.Hits));
-            message.Text=$"Подбрани откъси · {result.Hits.Count}    Пропуснати файлове · {result.Stale}";
+            message.Text=$"{result.Method} · Откъси {result.Hits.Count} · Пропуснати файлове {result.Stale}";
         });
         query.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;find.PerformClick();}};
         ask.Click+=(_,_)=>{

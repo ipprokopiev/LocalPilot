@@ -22,7 +22,7 @@ partial class Pilot:Form{
  using var b=new SolidBrush(color);
  g.FillRoundedRectangle(b,new Rectangle(1,1,Width-2,Height-2),new Size(19,19));
  var glyph=Text switch{"Windows и приложения"=>"\uE7F4","Проекти"=>"\uE8B7","Версии"=>"\uE81C","База знания"=>"\uE8F1","График"=>"\uE823","Настройки"=>"\uE713","История"=>"\uE81C","Избери проект"=>"\uE8B7","Копирай отговора"=>"\uE8C8","Запази кода"=>"\uE74E","Редактирай въпроса"=>"\uE70F","Експорт"=>"\uEDE1",_=>""};
- if(glyph!=""){using var icon=new Font("Segoe MDL2 Assets",16,GraphicsUnit.Pixel);
+ if(glyph!=""&&BackColor!=blue){using var icon=new Font("Segoe MDL2 Assets",16,GraphicsUnit.Pixel);
  TextRenderer.DrawText(g,glyph,icon,new Rectangle(4,0,25,Height),Enabled?blue:muted,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter);
  using var small=F(14);TextRenderer.DrawText(g,Text,small,new Rectangle(30,0,Width-30,Height),Enabled?ink:muted,TextFormatFlags.VerticalCenter);return;}
  TextRenderer.DrawText(g,Text,Font,ClientRectangle,Enabled?ForeColor:muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
@@ -83,7 +83,7 @@ partial class Pilot:Form{
  }
  string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"LocalPilot");
  
- record Turn(string role,string content,Snapshot? Plan=null,string? BuiltExe=null,string? Document=null,bool KnowledgeOnly=false);
+ record Turn(string role,string content,Snapshot? Plan=null,string? BuiltExe=null,string? Document=null,bool KnowledgeOnly=false,string? MemoryScope=null);
  void Replay(Turn t){if(t.Plan!=null)Post(new{kind="plan",key=Guid.NewGuid().ToString("N"),plan=t.Plan,done=true});Say(t.role=="user"?"ТИ":"LocalPilot",t.content,exe:TurnExe(t),document:t.Document);}
  string? photo;
  FlowLayoutPanel strip=new(){Dock=DockStyle.Bottom,Height=54,AutoScroll=true,WrapContents=false};
@@ -172,7 +172,7 @@ partial class Pilot:Form{
  send.Click+=async(_,_)=>await Run();
  input.TextChanged+=(_,_)=>{if(!recalling)EndRecall();};
  input.KeyDown+=async(_,e)=>{if(RecallMessage(e))return;PastePicture(e,Clipboard.GetDataObject);if(e.KeyCode==Keys.Enter&&!e.Shift){e.SuppressKeyPress=true;if(active==null)await Run();}};
- FormClosing+=(_,_)=>{Remember();active?.Cancel();};ClearChat();Restore();ResumeStartup();InitThreads();InitUsage();InitSchedules();
+ FormClosing+=(_,_)=>{Remember();active?.Cancel();};ClearChat();Restore();ResumeStartup();InitThreads();InitContext();InitUsage();InitSchedules();
  }
  void ClearChat(){book=null;MemoryButtons();ForgetBuild();Revoke(false);ResetMonitor();waitingCity=false;current=null;unsavedChat=FreshChat();ClearAttachment();input.Clear();history.Clear();ResetFeed();status.Text="Enter изпраща    ·    Shift + Enter за нов ред    ·    Ctrl + K за инструменти";chat.Visible=false;log.Visible=false;welcome.Visible=true;}
 

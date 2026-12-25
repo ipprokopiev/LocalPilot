@@ -108,6 +108,9 @@ partial class Pilot {
         foreach(var file in files)file.Data=await ReadAttachment(file,ct);
         var evidence=files.Count==0?[]:SelectPassages(files,intent.TaskText,null,ct);
         var material=string.Join("\n",evidence.Select(e=>e.FileName+" "+e.Part.Location+" "+e.Part.Text));
+        var recall=await RecallContext(intent.TaskText,modelName,"",ct);
+        if(recall.Material!="")material=recall.Material+"\n"+material;
+        using var privateScope=recall.Private?new RecoveryScope([],Job.Summary,_=>{}).Activate():null;
         string spec=intent.Ext switch{
             ".docx"=>"heading и paragraph добавят заглавие и абзац с at празно. paragraph с at номер подменя абзац. Заглавието title се добавя автоматично при създаване.",
             ".xlsx"=>"row с празно at добавя ред с колони в text разделени с |. Първо заглавен ред в нова таблица. cell за една стойност. За cell и formula at е адрес B2 или Лист!B2. formula допуска само SUM, AVERAGE, MIN, MAX, COUNT върху диапазон, напр. SUM(B2:B6).",
