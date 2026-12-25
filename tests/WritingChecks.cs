@@ -85,6 +85,9 @@ partial class Pilot {
                 }
                 var start=await Send("/word текст: Оферта\nКоличество: 100 броя\nЦена без ДДС: 10 евро\nОбща сума без ДДС: 1000 евро","100");
                 await ReopenOffer(start);
+                await Send("/word текст: Дневен ред","Дневен ред");
+                await Send("Добави в края нов абзац с точния текст Среща в София","Среща в София");
+                form.ClearChat();
                 string source=Path.Combine(root,"Offer.docx");
                 var provided=Environment.GetEnvironmentVariable("LP_TEST_OFFER");
                 if(provided!=null)File.Copy(provided,source);

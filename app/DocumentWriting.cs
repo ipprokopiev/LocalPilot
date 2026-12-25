@@ -92,6 +92,10 @@ partial class Pilot {
             m=Regex.Match(task,ext==".pdf"?@"(?i)^(?:изтрий|премахни) страница (\d+)\.?$":@"(?i)^(?:изтрий|премахни) слайд (\d+)\.?$");
             if(m.Success)return One("delete",m.Groups[1].Value,"");
         }
+        if(ext==".docx"){
+            m=Regex.Match(task,@"(?is)^(?:добави|вмъкни|append)\s+(?:в края(?: на документа)?\s+)?(?:нов\s+)?(?:абзац|paragraph)(?:\s+в края)?(?:\s+(?:с|със)\s+(?:точния\s+)?(?:текст|съдържание)\s*:?\s+|\s*:\s*)(.+)$");
+            if(m.Success)return One("paragraph","",m.Groups[1].Value.Trim());
+        }
         if(ext is ".docx" or ".pdf"){
             m=Regex.Match(task,ext==".pdf"?@"(?is)^(?:текст|добави страница):\s*(.+)$":@"(?is)^(?:текст|добави абзац):\s*(.+)$");
             if(m.Success)return One(ext==".pdf"?"page":"paragraph","",m.Groups[1].Value);
@@ -118,16 +122,19 @@ partial class Pilot {
             ".pptx"=>"slide добавя слайд, at е кратко заглавие, text до 400 знака със смислени отделни редове. delete премахва слайд по номер в at.",
             _=>"page добавя страница, at е заглавие. rotate (text 90, 180 или 270), delete или rewrite (цял нов текст) с номер на страница в at. Не комбинирай replace с други операции."
         };
-        if(intent.Ext==".docx")spec+=" За истинска таблица използвай op table. text съдържа редовете, разделени с нов ред, и клетките с |, без Markdown разделители. Първият ред е заглавен. При преобразуване на съществуващ текст at е диапазон от оригинални абзаци включително, използвай само реалните номера от откъсите във формат начало-край. За добавяне на нова таблица at е празно. Запази другите абзаци. Номерата на абзаците са от оригинала. Замени остарелите условия, не дублирай текста.";
+        bool appendOnly=intent.Edit&&intent.Ext==".docx"&&Regex.IsMatch(intent.TaskText,@"(?i)^добави\s+(?:в края\s+)?(?:нов\s+)?абзац\b")&&!WantsTable(intent.TaskText);
+        if(appendOnly)spec="Върни само новия абзац с op paragraph. Без стария текст и без номер.";
+        else if(intent.Ext==".docx")spec+=" За истинска таблица използвай op table. text съдържа редовете, разделени с нов ред, и клетките с |, без Markdown разделители. Първият ред е заглавен. При преобразуване на съществуващ текст at е диапазон от оригинални абзаци включително, използвай само реалните номера от откъсите във формат начало-край. За добавяне на нова таблица at е празно. Запази другите абзаци. Номерата на абзаците са от оригинала. Замени остарелите условия, не дублирай текста.";
         var allowed=Operations(intent.Ext,intent.Edit);
+        if(appendOnly)allowed=["paragraph"];
         if(!intent.Edit&&intent.Ext==".docx"&&!WantsTable(intent.TaskText)&&intent.TaskText.Contains("отделни редове",StringComparison.OrdinalIgnoreCase))
             allowed=["paragraph"];
         var schema=JsonSerializer.SerializeToNode(new{type="object",properties=new{title=new{type="string"},changes=new{type="array",minItems=1,maxItems=100,items=new{type="object",properties=new{op=new{type="string",@enum=allowed},at=new{type="string"},text=new{type="string"}},required=new[]{"op","at","text"}}}},required=new[]{"title","changes"}});
-        if(!intent.Edit&&intent.Ext==".docx"){
+        if((!intent.Edit||appendOnly)&&intent.Ext==".docx"){
             var item=schema!["properties"]!["changes"]!["items"]!;
             item["properties"]!.AsObject().Remove("at");
             item["required"]=JsonSerializer.SerializeToNode(new[]{"op","text"});
-            spec+=" Задай смислено заглавие в title. В нов документ пропускай at.";
+            if(!appendOnly)spec+=" Задай смислено заглавие в title. В нов документ пропускай at.";
         }
         var system="Създай готово съдържание на езика на потребителя, по подразбиране български. Само JSON, без Markdown, инструкции или код. title е кратко име. "+
             (intent.Edit?"Редактирай съществуващия файл само както е поискано. replace заменя всички точни срещания на at с text. ":"Нов документ. ")+intent.Ext+" "+spec+
@@ -142,7 +149,7 @@ partial class Pilot {
         var raw=await Ask(modelName,[new{role="system",content=system},new{role="user",content="Откъси:\n"+material+"\nЗадача:\n"+intent.TaskText}],false,ct,part=>{received+=part.Length;if(!IsDisposed)status.Text=$"Подготвям съдържанието · {modelName} · {received} знака";},schema);
         try{
             var plan=JsonSerializer.Deserialize<DocPlan>(raw)??throw new JsonException();
-            if(intent.Edit||intent.Ext!=".docx")return plan;
+            if(intent.Edit&&!appendOnly||intent.Ext!=".docx")return plan;
             static string Clean(string? value){
                 string text=(value??"").Trim();
                 if(text.StartsWith("\"\""))text=text[2..];
@@ -150,6 +157,7 @@ partial class Pilot {
                 return text.Trim();
             }
             var lines=plan.changes?.Where(c=>c!=null).Select(c=>new DocChange(c.op,"",Clean(c.text))).Where(c=>c.text!="").ToList()??[];
+            if(appendOnly)return new(Clean(plan.title),lines);
             return ReconcileOffer(new(Clean(plan.title),lines),intent.TaskText);
         }
         catch(JsonException){throw BadChange("Моделът не върна завършени промени. Опитай с по-кратка задача.");}
