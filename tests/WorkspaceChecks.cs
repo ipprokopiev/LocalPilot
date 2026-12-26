@@ -14,6 +14,8 @@ partial class Pilot{
         Check(RequestRouter.Decide("/skill brief test",false,false).Target==EntryPoint.Prompt,"skill content");
         Check(RequestRouter.Decide("/kb hello",true,false).Target==EntryPoint.Stop,"stop precedence");
         Check(RequestRouter.Decide("/kb hello",false,true).Target==EntryPoint.Core,"resume precedence");
+        Check(RequestRouter.Decide("/mcp demo ? test",false,false)==new RequestRoute(EntryPoint.Mcp,"demo ? test"),"MCP command");
+        Check(RequestRouter.Decide("/mcp demo",false,true).Target==EntryPoint.Core,"no MCP on resume");
         int calls=0;
         var engine=new ConversationEngine((_,tools,_,_)=>{
             Check(!tools,"search cannot use tools");
@@ -76,7 +78,8 @@ partial class Pilot{
                 form.Say("ТИ","Как да работя с моите файлове?");
                 form.Say("LocalPilot","Отвори **База знания** и добави папка с документи.");
                 await Task.Delay(450);
-                Check(await form.chat.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('.reply-tools button').length")=="1","copy answer without user text");
+                Check(await form.chat.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('.reply-tools button')].filter(b=>b.textContent==='Копирай отговора').length")=="1","copy answer without user text");
+                Check(await form.chat.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('.reply-tools .toCanvas').length")=="1","Canvas action on reply only");
                 using var stream=File.Create(Path.Combine(AppContext.BaseDirectory,"feed.png"));
                 await form.chat.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,stream);
                 Check(stream.Length>1000,"chat rendered");

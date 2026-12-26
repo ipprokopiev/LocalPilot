@@ -3,7 +3,7 @@
   <PropertyGroup>
     <ApplicationIcon>Pilot.ico</ApplicationIcon><OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>11.5.0</Version><Nullable>enable</Nullable>
+    <Version>12.3.0</Version><Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
@@ -16,6 +16,7 @@
     <EmbeddedResource Include="update.pub" LogicalName="update.pub" /><EmbeddedResource Include="icons/*.png" LogicalName="Brand.%(Filename).png" />
     <None Update="LobeIcons-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Document-Licenses.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageReference Include="PDFsharp-GDI" Version="6.2.4" />

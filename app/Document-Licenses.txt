@@ -1,3 +1,10 @@
+ModelContextProtocol.Core 2.5.0
+© Model Context Protocol a Series of LF Projects, LLC. Apache License 2.0 (text below).
+
+Microsoft.Extensions.AI.Abstractions 11.1.0, Microsoft.Extensions.DependencyInjection.Abstractions,
+Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.ObjectPool and System.Diagnostics.DiagnosticSource 11.0.1
+Copyright (c) .NET Foundation and Contributors. MIT License (text below).
+
 Microsoft.Data.Sqlite and Microsoft.Data.Sqlite.Core 10.0.16
 Copyright (c) .NET Foundation and Contributors. MIT License (text below).
 

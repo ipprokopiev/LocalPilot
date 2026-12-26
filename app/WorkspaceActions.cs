@@ -38,6 +38,7 @@ partial class Pilot
         Add("Редактирай въпроса", () => { if (history.Count >= 2) input.Text = history[^2].content; input.Focus(); });
         Add("Експорт", () => { using var f = new SaveFileDialog { Filter = "Markdown|*.md", FileName = "Chat.md" }; if (f.ShowDialog() == DialogResult.OK) File.WriteAllText(f.FileName, log.Text); });
         input.MaxLength = 200000;
+        commands.Add("MCP · външни инструменти","Настройки",()=>ShowMcp(this));
         commands.Add("Canvas · работно пространство","Файлове",()=>OpenCanvas());
         foreach(var entry in FileCommands)commands.Add(entry.Label, "Файлове",()=>UseFileCommand(entry.Prefix));
         commands.Add("Режим на агента", "Настройки",()=>{var menu=new ContextMenuStrip();menu.Items.Add(AutonomyMenu());menu.Closed+=(_,_)=>BeginInvoke((Action)menu.Dispose);menu.Show(input,new Point(0,0));});
@@ -63,7 +64,10 @@ partial class Pilot
         commands.Add("Уеб агент", "Интернет", () => { OpenBrowser(); Prefix("/web "); });
         commands.Add("Windows и приложения", "Система", () => Prefix("/pc "));
         commands.Add("График", "Автоматизация", () => ShowSchedules(this));
+        commands.Add("Библиотека · инструменти и разширения","Инструменти",()=>ShowShelf());
         commands.Add("Умения", "Инструменти", () => ShowSkills(this));
+        commands.Add("Демонстрации · запиши и повтори","Инструменти",async()=>await ShowDemos());
+        commands.Add("Разпределена работа · LAN","Инструменти",()=>ShowNodes(this));
         commands.Add("Екип от AI агенти", "Инструменти", ShowAgents);
         commands.Add("Памет за поправки", "Проекти", ShowLearning);
         commands.Add("Настройки", "Модели", () => _ = OpenSettings());

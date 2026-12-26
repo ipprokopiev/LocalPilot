@@ -16,7 +16,7 @@ partial class Pilot {
         string q=text.Trim();
         bool explicitEdit=q.StartsWith("/doc ",StringComparison.OrdinalIgnoreCase);
         if(!explicitEdit&&(!AttachedRevision(q)||DocumentIntent(q) is {Edit:false}||
-            !System.Text.RegularExpressions.Regex.IsMatch(q,@"(?i)\b(?:оферт\w*|таблиц\w*|документ\w*|файл\w*|абзац\w*|страниц\w*|слайд\w*|клетк\w*|текст\w*|цен\w*|валидност\w*|ДДС|го|я)\b|^(?:замени|смени|редактирай|форматирай|преработи|съкрати)\b")||
+            !System.Text.RegularExpressions.Regex.IsMatch(q,@"(?i)\b(?:оферт\w*|таблиц\w*|документ\w*|файл\w*|абзац\w*|страниц\w*|слайд\w*|клетк\w*|график\w*|диаграм\w*|формул\w*|текст\w*|цен\w*|валидност\w*|ДДС|го|я)\b|^(?:замени|смени|редактирай|форматирай|преработи|съкрати)\b")||
             System.Text.RegularExpressions.Regex.IsMatch(q,@"(?i)\b(?:програма\w*|код\w*|приложение\w*|сайт\w*|нов[ао]? (?:файл|документ|оферта|презентация))\b")))return false;
         try{
             if(!WrittenFile(path)||Linked(WrittenFolder)||new FileInfo(path).Length>FileLimit)
@@ -36,7 +36,7 @@ partial class Pilot {
             if(command=="editDoc"){
                 if(active!=null){Inform("Изчакай текущата задача.");return;}
                 if((photo!=null||documents.Any(d=>d.FileName!=path))&&!AskUser(Notice.Info,"Да сменя ли прикачените файлове?","Ще остане само избраният файл.","Продължи",path))return;
-                AttachFiles([path]);if(input.TextLength==0){input.Text=Writable(Path.GetExtension(path))?"/doc ":"";input.SelectionStart=input.TextLength;}input.Focus();return;
+                AttachFiles([path]);if(input.TextLength==0){input.Text=photo!=null&&comfy.Enabled?"/img2img ":Writable(Path.GetExtension(path))?"/doc ":"";input.SelectionStart=input.TextLength;}input.Focus();return;
             }
             if(command=="showDoc")Process.Start(new ProcessStartInfo("explorer.exe","/select,\""+path+"\""){UseShellExecute=true});
             if(command=="openDoc"&&Plain(Path.GetExtension(path))&&!Delimited(Path.GetExtension(path))){Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"notepad.exe")){UseShellExecute=false,ArgumentList={path}});return;}
@@ -62,7 +62,7 @@ partial class Pilot {
     static string DescribeChange(DocChange change){
         var label=change.op switch{
             "replace"=>"Замени навсякъде","page"=>"Добави страница","slide"=>"Добави слайд","rotate"=>"Завърти страница",
-            "delete"=>"Изтрий","rewrite"=>"Пренапиши страница","heading"=>"Заглавие","cell"=>"Клетка","formula"=>"Формула",
+            "delete"=>"Изтрий","rewrite"=>"Пренапиши страница","heading"=>"Заглавие","cell"=>"Клетка","formula"=>"Формула","chart"=>"Графика","report"=>"Финансов отчет с печалба, марж и графика",
             "tool"=>"Операция","content"=>"Съдържание","append"=>"Добави в края","remove"=>"Изтрий редове","lines"=>"Промени редове","insert"=>"Вмъкни преди ред",
             "table"=>change.at==""?"Добави таблица":"Замени с таблица абзаци","row"=>"Ред",_=>"Абзац"
         };
@@ -112,6 +112,15 @@ partial class Pilot {
                 if(ext==".docx"&&direct==null&&WantsTable(task)&&!plan.changes.Any(c=>c.op=="table")&&
                     !System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)в таблицата|от таблицата|във? ред|клетка|без таблица"))
                     throw BadChange("Моделът не предложи действителна таблица. Не съм записал непълна редакция.");
+                if(ext==".xlsx"&&direct==null){
+                    bool report=plan.changes.Any(c=>c.op=="report");
+                    if(!report&&!plan.changes.Any(c=>c.op=="chart")&&System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)\b(?:добави|вмъкни|създай|направи|със?)\s+(?:линейна |колонна |кръгова |стълбовидна )?(?:графика|диаграма)\b"))
+                        throw BadChange("Липсва поисканата графика. Използвай операция chart след данните.");
+                    if(!report&&!plan.changes.Any(c=>c.op=="formula")&&System.Text.RegularExpressions.Regex.IsMatch(task,@"(?i)\b(?:добави|вмъкни|задай|със?)\s+формул[аи]\b"))
+                        throw BadChange("Липсва поисканата формула. Използвай операция formula.");
+                    if(plan.changes.Any(c=>c.op=="cell"&&c.text.TrimStart().StartsWith('=')||c.op=="row"&&c.text.Split('|').Any(v=>v.TrimStart().StartsWith('='))))
+                        throw BadChange("Използвай отделна операция formula за всяка формула.");
+                }
                 if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
                 string written=WrittenText(plan,edit);
                 languageNote=Prose(ext)?LanguageIssue(written,task):"";

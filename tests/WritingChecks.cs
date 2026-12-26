@@ -78,6 +78,36 @@ partial class Pilot {
                     CheckWritten(parsed.Parts.Any(p=>p.Text.Contains(expected)),message+" "+string.Join(" ",parsed.Parts.Select(p=>p.Text)).Substring(0,Math.Min(40,parsed.Parts[0].Text.Length)));
                     return path;
                 }
+                var report=await Send("/excel финансов отчет:\nЯнуари|1000,50|600,50\nФевруари|500|600\nМарт|0|50","Печалба");
+                double Cached(string file,string key){
+                    using var pkg=SpreadsheetDocument.Open(file,false);
+                    var cell=pkg.WorkbookPart!.WorksheetParts.First().Worksheet!.Descendants<DocumentFormat.OpenXml.Spreadsheet.Cell>().Single(c=>c.CellReference!.Value==key);
+                    return cell.CellValue==null?double.NaN:double.Parse(cell.CellValue.Text,System.Globalization.CultureInfo.InvariantCulture);
+                }
+                CheckWritten(Cached(report,"D5")==250&&Math.Abs(Cached(report,"E5")-250/1500.5)<1e-10,"profit and weighted margin");
+                CheckWritten(double.IsNaN(Cached(report,"E4")),"zero revenue has no margin");
+                var revised=await Send("Задай B3 = 800","Февруари");
+                CheckWritten(Cached(revised,"D5")==550&&Cached(report,"D5")==250,"recalculate after edit and retain original");
+                await Send("Добави линейна графика A1:C4 Тенденция","Януари");
+                await Send("Добави кръгова диаграма A1:B4 Приходи","Март");
+                var finalReport=await Send("F2 = ROUND(B2*20%,2)","Януари");
+                CheckWritten(Math.Abs(Cached(finalReport,"F2")-200.1)<1e-9,"round and percent");
+                using(var pkg=SpreadsheetDocument.Open(finalReport,false))
+                    CheckWritten(pkg.WorkbookPart!.WorksheetParts.First().DrawingsPart!.ChartParts.Count()==3,"all three charts retained");
+                Console.WriteLine("EXCEL_TEST "+finalReport);
+                foreach(var badPlan in new DocPlan[]{
+                    new("Cycle",[new("formula","A1","B1"),new("formula","B1","A1")]),
+                    new("Missing",[new("report","","Май|100|")]),
+                    new("Chart",[new("row","","Име|Сума"),new("chart","A1:B2","column|Липса")])
+                }){
+                    try{RenderDocument(".xlsx",new(null,badPlan));throw new Exception("accepted "+badPlan.title);}
+                    catch(InvalidDataException){CheckWritten(true,"reject "+badPlan.title);}
+                }
+                foreach(var bad in new[]{"B2/0","WEBSERVICE(A1)","SUM(A1:A5)","B2+","[book]Лист!B2","SUM(A2:XFD1048576)","SUM(A2:XFE5)"}){
+                    try{RenderDocument(".xlsx",new(null,new("x",[new("formula","A1",bad)])));throw new Exception("accepted "+bad);}
+                    catch(InvalidDataException){CheckWritten(true,"reject "+bad);}
+                }
+                form.ClearDocuments();form.ClearChat();
                 var textPath=await Send("/txt текст: Здравей\nВтори","Втори");
                 var newText=await Send("/doc замени ред 2: Промяна","Промяна");
                 var revisions=FileVersions(newText);

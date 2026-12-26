@@ -48,6 +48,11 @@ partial class Pilot{
             try{
                 await Task.Delay(3800);
                 form.detect.Stop();form.resourceClock.Stop();form.save.Checked=false;
+                // Use known profiles and a fixed memory budget for the recommendation check.
+                var installedProfiles=form.profiles;
+                var measured=form.capacity;
+                form.profiles=[small,code];form.capacity=gpu;
+                if(!form.model.Items.Contains(AutoId))form.model.Items.Add(AutoId);
                 form.model.SelectedItem=AutoId;
                 foreach(var role in jobs)Console.WriteLine(role+" "+BestFit(form.profiles,role,form.capacity,Environment.ProcessorCount)?.Id);
                 void Inspect(string title,Action show,string name){
@@ -76,6 +81,7 @@ partial class Pilot{
                     SkillCheck(!draft.ContainsKey(Job.Reviewer)||draft[Job.Reviewer]!=draft[Job.Code],"distinct reviewer");
                     foreach(var (job,modelId) in draft)Console.WriteLine("Draft "+job+" "+modelId);
                 }
+                form.profiles=installedProfiles;form.capacity=measured;
                 var original=api;
                 var mock=new SkillProbe();
                 api=new HttpClient(mock){BaseAddress=original.BaseAddress};

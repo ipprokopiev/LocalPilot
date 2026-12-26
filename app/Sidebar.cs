@@ -69,6 +69,9 @@ partial class Pilot {
         popup.Items.Add(WritingMenu());
         popup.Items.Add(SearchMenu());
         popup.Items.Add("Диагностика и логове…     F12",null,(_,_)=>ShowReport());
+        popup.Items.Add("Библиотека     Ctrl+Shift+L",null,(_,_)=>ShowShelf());
+        popup.Items.Add("Демонстрации…",null,async(_,_)=>await ShowDemos());
+        popup.Items.Add("Разпределена работа…",null,(_,_)=>ShowNodes(this));
         popup.Items.Add("Екип от AI агенти…",null,(_,_)=>ShowAgents());
         popup.Items.Add("Публикувай проект в GitHub…",null,(_,_)=>{
             if(active!=null||publishing){Inform("Изчакай текущата задача да приключи.");return;}

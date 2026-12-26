@@ -75,10 +75,11 @@ partial class Pilot {
             CheckTarget(target,ct);
             return found.Element;
         }
-        public static Task<string> UseControl(DesktopTarget t,PcElement item,PcOp op,string text,CancellationToken ct)=>UiCall(token=>{
+        public static Task<string> UseControl(DesktopTarget t,PcElement item,PcOp op,string text,CancellationToken ct,bool foreground=false)=>UiCall(token=>{
             var el=ResolveUi(t,item,op,token);
             void Guard(){
                 CheckTarget(t,token);
+                if(foreground&&!DemoFocused(t))throw BadChange("Прозорецът вече не е на преден план.");
                 if(el.Current.IsPassword||!el.Current.IsEnabled||el.Current.IsOffscreen)throw new IOException("Недостъпен елемент.");
                 token.ThrowIfCancellationRequested();
             }

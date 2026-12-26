@@ -112,16 +112,27 @@ partial class Pilot {
         }
         var book=doc.WorkbookPart??throw BadChange("Липсва работна книга.");
         var sheets=book.Workbook?.Sheets??throw BadChange("Липсват листове.");
+        bool report=plan.changes is [{op:"report"}];
+        if(report){
+            if(!fresh)throw BadChange("Създай нов отчет, за да запазиш старите данни.");
+            plan=IncomeReport(plan.changes[0].text);
+            var formats=book.WorkbookStylesPart!.Stylesheet!.CellFormats!;
+            foreach(uint font in new uint[]{0,1})foreach(uint number in new uint[]{0,4,10})
+                formats.Append(new S.CellFormat{FontId=font,FillId=font==1?2u:0u,BorderId=0,FormatId=0,NumberFormatId=number,ApplyNumberFormat=true,ApplyFont=true,ApplyFill=true});
+            formats.Count=(uint)formats.ChildElements.Count;
+        }
+        var changed=new HashSet<S.Cell>();
+        var charts=new List<(WorksheetPart part,string name,string range,string spec)>();
         int writes=0;
         foreach(var change in plan.changes){
-            if(change.op is not ("row" or "cell" or "formula"))throw BadChange("Посочи ред или клетка в Excel.");
+            if(change.op is not ("row" or "cell" or "formula" or "chart"))throw BadChange("Посочи ред или клетка в Excel.");
             var segments=change.at.Split('!');
             string? name=segments.Length==2?segments[0].Trim('\''):null;
             var sheet=sheets.Elements<S.Sheet>().FirstOrDefault(s=>name==null||string.Equals(s.Name?.Value,name,StringComparison.OrdinalIgnoreCase));
             WorksheetPart part;
             if(sheet==null){
                 if(!fresh)throw BadChange("Не намирам листа „"+name+"“.");
-                name??="Данни";
+                name??=report?"Отчет":"Данни";
                 if(name.Length is 0 or >31||name.IndexOfAny("[]:*?/\\".ToCharArray())>=0||sheets.ChildElements.Count>=20)throw BadChange("Невалидно име или прекалено много листове.");
                 part=book.AddNewPart<WorksheetPart>();
                 part.Worksheet=new S.Worksheet(new S.SheetViews(new S.SheetView(new S.Pane{VerticalSplit=1,TopLeftCell="A2",ActivePane=S.PaneValues.BottomLeft,State=S.PaneStateValues.Frozen}){WorkbookViewId=0}),
@@ -135,6 +146,10 @@ partial class Pilot {
             if(ws.Elements<S.SheetProtection>().Any())throw BadChange("Листът е защитен.");
             var data=ws.GetFirstChild<S.SheetData>()??throw BadChange("Липсва таблица.");
             string address=segments[^1].Trim().ToUpperInvariant();
+            if(change.op=="chart"){
+                if(charts.Count>=10||segments.Length>2)throw BadChange("Провери адреса и използвай до 10 графики.");
+                charts.Add((part,sheet?.Name?.Value??name!,address,change.text));continue;
+            }
             if(address==""&&change.op=="row")address="A"+((data.Elements<S.Row>().LastOrDefault()?.RowIndex?.Value??0)+1);
             var match=Regex.Match(address,@"^([A-Z]{1,3})([1-9]\d{0,6})$");
             if(!match.Success||segments.Length>2)throw BadChange("Невалидна клетка • "+address);
@@ -161,13 +176,7 @@ partial class Pilot {
                 if(fresh&&rowId==1)cell.StyleIndex=1;
                 string value=change.op=="row"?raw.Trim():raw;
                 if(change.op=="formula"){
-                    string formula=value.Trim().TrimStart('=').ToUpperInvariant();
-                    if(!Regex.IsMatch(formula,@"^(SUM|MIN|MAX|AVERAGE|COUNT)\([A-Z]{1,3}[1-9][0-9]{0,6}:[A-Z]{1,3}[1-9][0-9]{0,6}\)$"))
-                        throw BadChange("Разрешени са SUM, AVERAGE, MIN, MAX и COUNT за един диапазон.");
-                    foreach(Match reference in Regex.Matches(formula,@"([A-Z]+)([0-9]+)"))
-                        if(ColumnNumber(reference.Value)>16384||int.Parse(reference.Groups[2].Value)>1048576)
-                            throw BadChange("Диапазонът е извън листа.");
-                    cell.CellFormula=new S.CellFormula(formula);
+                    cell.CellFormula=new S.CellFormula(value);changed.Add(cell);
                 }else if(Regex.IsMatch(value,@"^-?(0|[1-9][0-9]{0,13})([.,][0-9]+)?$")&&value.Length<=15){
                     cell.DataType=S.CellValues.Number;cell.CellValue=new S.CellValue(value.Replace(',','.'));
                 }else{
@@ -177,9 +186,18 @@ partial class Pilot {
             }
             ws.SheetDimension?.Remove();
         }
-        foreach(var sheetPart in book.WorksheetParts)
-            foreach(var cell in sheetPart.Worksheet!.Descendants<S.Cell>().Where(c=>c.CellFormula!=null))
-                cell.CellValue=null;
+        foreach(var sheetPart in book.WorksheetParts){
+            var ws=sheetPart.Worksheet!;
+            RefreshNumbers(ws,changed);
+            if(report){
+                var rows=ws.Descendants<S.Row>().ToArray();
+                foreach(var row in rows.Skip(1))foreach(var cell in row.Elements<S.Cell>()){
+                    int col=ColumnNumber(cell.CellReference!.Value!);
+                    cell.StyleIndex=(uint)((row==rows[^1]?5:2)+(col==1?0:col==5?2:1));
+                }
+            }
+        }
+        foreach(var chart in charts)ExcelChart(chart.part,chart.name,chart.range,chart.spec);
         if(book.CalculationChainPart!=null)book.DeletePart(book.CalculationChainPart);
         book.Workbook.CalculationProperties??=new S.CalculationProperties();
         book.Workbook.CalculationProperties.FullCalculationOnLoad=true;

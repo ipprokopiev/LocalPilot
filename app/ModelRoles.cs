@@ -62,7 +62,7 @@ partial class Pilot {
         catch(Exception){status.Text="Не успях да прочета избора на модели.";}
     }
     void InitAssignments(){
-        ReadAssignments();
+        ReadAssignments();LoadComfy();
         settingsKey.ForeColor=blue;
         settingsKey.Click+=async(_,_)=>await OpenSettings();
         detect.Tick+=async(_,_)=>{if(active==null&&!dialogOpen&&!modelsMenu.Visible)await RefreshProfiles(false);};
@@ -166,7 +166,7 @@ partial class Pilot {
         }catch(Exception e){if(required)throw;if(manual&&!IsDisposed)Say("OLLAMA","Провери връзката с "+api.BaseAddress+" в Настройки → Сървър. "+e.Message);}
         finally{scanning=false;if(!IsDisposed){SyncPicker();if(manual)reload.Enabled=send.Enabled=settingsKey.Enabled=true;}}
     }
-    static bool ImageRequest(string q)=>Regex.IsMatch(q,@"(?i)^/image\b|^(?:нарисувай|генерирай|създай|направи|искам|можеш ли да (?:създадеш|направиш|генерираш))\s+(?:ми\s+)?(?:(?:един|една|едно|нова|ново|реалистична|красива)\s+)?(?:снимка|картинка|изображение|илюстрация|рисунка|лого|плакат|портрет)\b|^нарисувай\b");
+    static bool ImageRequest(string q)=>Regex.IsMatch(q,@"(?i)^/(?:image|comfy|img2img)\b|^(?:нарисувай|генерирай|създай|направи|искам|можеш ли да (?:създадеш|направиш|генерираш))\s+(?:ми\s+)?(?:(?:един|една|едно|нова|ново|реалистична|красива)\s+)?(?:снимка|картинка|изображение|илюстрация|рисунка|лого|плакат|портрет)\b|^нарисувай\b");
     Job Classify(string q,bool search){
         bool Has(string pattern)=>Regex.IsMatch(q,pattern,RegexOptions.IgnoreCase);
         if(search)return Job.Web;
@@ -182,7 +182,7 @@ partial class Pilot {
         return agent.Checked?Job.PC:Job.Chat;
     }
 
-    string ImageHelp=>!sdEnabled?"За генериране на снимки включи „Stable Diffusion“ в „Настройки“ и натисни „Запази“.":"Няма достъпен генератор. За локални снимки стартирай Stable Diffusion WebUI (AUTOMATIC1111) с --api на 127.0.0.1:7860 и натисни ↻. Моделите с vision разчитат изображения.";
+    string ImageHelp=>comfy.Enabled?"В AUTO използвай /image или избери директно /comfy с описание.":!sdEnabled?"За генериране на снимки включи ComfyUI или „Stable Diffusion“ в „Настройки“ и натисни „Запази“.":"Няма достъпен генератор. За локални снимки стартирай Stable Diffusion WebUI (AUTOMATIC1111) с --api на 127.0.0.1:7860 и натисни ↻. Моделите с vision разчитат изображения.";
     record Option(string Key,string Label){public override string ToString()=>Label;}
     void ShowModels(){
         using var d=new Sheet{Text="Модели и задачи",Icon=Icon,ClientSize=new(795,Math.Min(715,Screen.FromControl(this).WorkingArea.Height-35))};
@@ -194,10 +194,11 @@ partial class Pilot {
         Caption(d,"Настройки",28,16,142,40,25,true);
         var scheduleBtn=Btn("График");scheduleBtn.SetBounds(173,16,94,40);scheduleBtn.Click+=(_,_)=>ShowSchedules(d);d.Controls.Add(scheduleBtn);
         var skills=Btn("Умения");skills.SetBounds(275,18,100,39);skills.ForeColor=Color.FromArgb(100,50,175);skills.BackColor=Color.FromArgb(241,235,255);
-        var advice=Btn("За моя компютър");advice.SetBounds(383,18,186,39);advice.ForeColor=Color.Teal;advice.BackColor=Color.FromArgb(223,246,241);
+        var advice=Btn("За моя компютър");advice.Text="Хардуер";advice.SetBounds(383,18,100,39);advice.ForeColor=Color.Teal;advice.BackColor=Color.FromArgb(223,246,241);
         var server=Btn(OnLan?"Сървър · LAN":"Сървър");server.SetBounds(577,18,145,39);
         server.ForeColor=blue;info.SetToolTip(server,"Ollama · "+api.BaseAddress);
-        d.Controls.AddRange([skills,advice,server]);
+        var mcp=Btn("MCP");mcp.SetBounds(490,18,80,39);mcp.ForeColor=Color.Teal;mcp.Click+=(_,_)=>ShowMcp(d);
+        d.Controls.AddRange([skills,advice,mcp,server]);
         skills.Click+=(_,_)=>ShowSkills(d);
         var close=Btn("×");close.SetBounds(732,20,36,36);close.DialogResult=DialogResult.Cancel;close.AccessibleName="Затвори";
         var tabJobs=Btn("По задача");var tabModels=Btn( "Инсталирани · "+profiles.Count);
@@ -207,10 +208,13 @@ partial class Pilot {
         var catalog=new Panel{Bounds=form.Bounds};
         var cancel=Btn("Откажи");cancel.SetBounds(455,d.ClientSize.Height-66,130,43);cancel.DialogResult=DialogResult.Cancel;
         var apply=Btn("Запази");apply.SetBounds(596,d.ClientSize.Height-66,170,43);apply.BackColor=blue;apply.ForeColor=Color.White;
-        var resetRoles=Btn("Автоматичен избор");resetRoles.SetBounds(28,d.ClientSize.Height-66,200,43);
+        var resetRoles=Btn("Автоматичен избор");resetRoles.SetBounds(28,d.ClientSize.Height-66,142,43);resetRoles.Text="Нулирай роли";
         var update=Btn("↻   Обнови");update.SetBounds(629,66,137,40);
         var sdSwitch=new CheckBox{Text="Stable Diffusion",Checked=sdEnabled,Font=F(16,true),ForeColor=ink,AutoSize=true};
-        sdSwitch.Location=new Point(256,d.ClientSize.Height-57);
+        sdSwitch.Location=new Point(178,d.ClientSize.Height-57);
+        var comfyKey=Btn("ComfyUI");comfyKey.SetBounds(335,d.ClientSize.Height-66,108,43);
+        comfyKey.ForeColor=Color.FromArgb(95,58,200);comfyKey.BackColor=Color.FromArgb(241,235,255);
+        d.Controls.Add(comfyKey);
         info.SetToolTip(sdSwitch,"След запазване LocalPilot ще проверява и локалния WebUI на порт 7860.");
         d.Controls.AddRange([tabJobs,tabModels,close,form,catalog,cancel,apply,resetRoles,update,sdSwitch]);d.CancelButton=cancel;
         var tabSearch=Btn("Търсачка");tabSearch.SetBounds(495,66,127,40);
@@ -248,7 +252,7 @@ partial class Pilot {
             browsing=offersTab;
             if(list)libraryView(browsing);
             form.Visible=!list&&!search;catalog.Visible=list;resetRoles.Visible=!list&&!search;
-            searchPanel.Visible=search;sdSwitch.Visible=!search&&!list;update.Visible=!search;
+            searchPanel.Visible=search;comfyKey.Visible=sdSwitch.Visible=!search&&!list;update.Visible=!search;
             cancel.Text=list?"Затвори":"Откажи";apply.Visible=!list;cancel.Left=list?636:455;
             foreach(var b in new[]{tabModels,tabJobs,tabSearch,tabOffers}){
                 bool selected=b==(search?tabSearch:offersTab?tabOffers:list?tabModels:tabJobs);
@@ -270,7 +274,8 @@ partial class Pilot {
                 string selection=draft.GetValueOrDefault(job,job==Job.Chat?"main":"auto");
                 var box=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,Font=F(16),ForeColor=ink,BackColor=soft,DropDownWidth=460};
                 box.Visible=false;
-                box.Items.Add(new Option("auto",job==Job.Reviewer?"Автоматично  ·  друг модел":rec==null?"Няма съвместим модел":"Автоматично  ·  "+rec.Id));
+                box.Items.Add(new Option("auto",job==Job.Image&&comfy.Enabled?"Автоматично · ComfyUI · "+comfy.Model:job==Job.Reviewer?"Автоматично  ·  друг модел":rec==null?"Няма съвместим модел":"Автоматично  ·  "+rec.Id));
+                if(job==Job.Image&&comfy.Enabled)box.Items.Add(new Option("comfy","ComfyUI · "+comfy.Model));
                 if(job==Job.Reviewer)box.Items.Add(new Option("off","Използвай модела за програмиране"));
                 else if(job is not (Job.Image or Job.Vision))box.Items.Add(new Option("main","Основен  ·  "+(lastManual==""?"няма":lastManual)));
                 foreach(var p in profiles.Where(p=>p.Fits(job)))box.Items.Add(new Option(p.Id,p.Id));
@@ -302,7 +307,7 @@ partial class Pilot {
             }
             var hint=Caption(form,"",0,y,698,58,14);
             void ShowHint(){
-                hint.Text=sdSwitch.Checked!=sdEnabled?
+                hint.Text=comfy.Enabled?"ComfyUI · "+comfy.Model+" · /image за нова снимка и /img2img за редакция.":sdSwitch.Checked!=sdEnabled?
                     (sdSwitch.Checked?"Натисни „Запази“, за да проверя за Stable Diffusion на 127.0.0.1:7860.":"След запазване проверките за Stable Diffusion ще спрат."):
                     !sdEnabled?"Проверявам Ollama на всеки 5 минути. Проверките за Stable Diffusion са изключени.":
                     Recommend(Job.Image)==null?ImageHelp:"Използвай /image с описание за локално генериране на снимка.";
@@ -315,6 +320,7 @@ partial class Pilot {
             ShowHint();
             if(catalog.Visible)libraryView(browsing);
         }
+        comfyKey.Click+=(_,_)=>{ShowComfy(d);if(!comfy.Enabled&&draft.GetValueOrDefault(Job.Image)=="comfy")draft[Job.Image]="auto";Draw();};
         resetRoles.Click+=(_,_)=>{foreach(var box in controls.Values)box.SelectedIndex=0;};
         update.Click+=async(_,_)=>{update.Enabled=catalog.Enabled=sdSwitch.Enabled=apply.Enabled=false;
             try{await RefreshProfiles(true,true);if(!d.IsDisposed)Draw();}

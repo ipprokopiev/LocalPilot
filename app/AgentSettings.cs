@@ -8,7 +8,8 @@ partial class Pilot {
             var label=new Label{Text=value,Font=F(size,bold),ForeColor=color,AutoEllipsis=true};
             label.SetBounds(26,y,width,size+12);form.Controls.Add(label);
         }
-        LabelAt("Екип от AI агенти",18,23,ink,true);
+        LabelAt("Екип от AI агенти",18,23,ink,true,367);
+        var teamButton=Btn("Разпределена работа");teamButton.SetBounds(439,11,228,40);teamButton.Click+=(_,_)=>ShowNodes(form);form.Controls.Add(teamButton);
         LabelAt("Изборът по роли важи в AUTO. При ръчен избор всички роли използват един модел.",59,14,muted);
         string[] responsibilities=["Разделя задачата и следи напредъка","Планира компоненти и намира файлове",
             "Пише и променя кода","Предлага подредба и взаимодействие","Създава функционални проверки",

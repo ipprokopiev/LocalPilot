@@ -51,7 +51,7 @@ partial class Pilot {
         dayTimer.Tick+=(_,_)=>{if(lastDay!=DateTime.Today){lastDay=DateTime.Today;DrawUsage();refreshStats?.Invoke();}};
         dayTimer.Start();Disposed+=(_,_)=>dayTimer.Dispose();
     }
-    static async Task CountUsage(string name,JsonNode response){
+    static async Task CountUsage(string name,JsonNode response,bool localCapacity=true){
         var scope=usageScope.Value;
         if(scope==null||response["done"]?.GetValue<bool>()!=true)return;
         static long Number(JsonNode? n)=>long.TryParse(n?.ToString(),out var v)&&v>=0?v:0;
@@ -60,7 +60,7 @@ partial class Pilot {
         if(response["prompt_eval_count"]==null&&response["eval_count"]==null)return;
         var at=DateTimeOffset.Now;
         int capacity=0;
-        try{
+        if(localCapacity)try{
             using var timeout=new CancellationTokenSource(650);
             var ps=await api.GetFromJsonAsync<JsonObject>("api/ps",timeout.Token).ConfigureAwait(false);
             scope.Owner.resident=Capacity.Decode(ps);

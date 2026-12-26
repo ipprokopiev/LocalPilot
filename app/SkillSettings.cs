@@ -1,9 +1,21 @@
 partial class Pilot {
-    readonly Button skillsKey=Btn("Умения");
+    readonly Button skillsKey=Btn("Библиотека");
     void SkillMenu(){
         if(active!=null)return;
         var menu=new ContextMenuStrip{Font=F(15),ShowImageMargin=false};
         try{
+            menu.Items.Add("Библиотека…     Ctrl + Shift + L",null,(_,_)=>ShowShelf());
+            try{
+                var state=ReadShelf();
+                if(state.Favorites.Count!=0){
+                    var pinned=ShelfItems(state,_=>{}).Where(x=>x.Enabled&&state.Favorites.Contains(x.Id)).Take(8);
+                    foreach(var x in pinned){
+                        var item=menu.Items.Add("★  "+x.Title.Replace("&","&&"));
+                        item.Click+=(_,_)=>{try{ShelfUse(this,x,ReadShelf());input.Focus();}catch(Exception e){Inform(e.Message,true);}};
+                    }
+                }
+            }catch(Exception){status.Text="Не успях да заредя любимите.";}
+            menu.Items.Add(new ToolStripSeparator());
             foreach(var skill in ReadSkills().Where(s=>s.Enabled)){
                 var item=menu.Items.Add(skill.Name);item.ToolTipText=skill.Description;
                 item.Click+=(_,_)=>{
@@ -17,7 +29,7 @@ partial class Pilot {
             menu.Show(skillsKey,0,skillsKey.Height);
         }catch(Exception e){menu.Dispose();Inform(e.Message,true);}
     }
-    void ShowSkills(Form owner){
+    void ShowSkills(Form owner,string focusName="",LocalSkill? imported=null){
         if(active!=null)return;
         using var d=new Sheet{Text="Умения",Icon=Icon,ClientSize=new(775,Math.Min(680,Screen.FromControl(owner).WorkingArea.Height-35))};
         var h=d.ClientSize.Height;
@@ -90,6 +102,8 @@ partial class Pilot {
                 StoreSkills(next);items=next;RefreshList(items.Count==0?-1:0);
             }catch(Exception ex){Error(ex.Message);}
         };
-        RefreshList(items.Count==0?-1:0);d.ShowDialog(owner);
+        RefreshList(items.Count==0||imported!=null?-1:Math.Max(0,items.FindIndex(s=>s.Name==focusName)));
+        if(imported!=null)Populate(imported,-1);
+        d.ShowDialog(owner);
     }
 }

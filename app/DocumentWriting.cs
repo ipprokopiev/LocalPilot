@@ -57,6 +57,7 @@ partial class Pilot {
         bool create=Regex.IsMatch(task,@"(?i)^(?:(?:моля[ ,]+)?(?:направи|създай|генерирай|подготви|изготви|напиши|експортирай|превърни|конвертирай|create|make|export)|искам (?:нов|нова))\b");
         bool modify=Regex.IsMatch(task,@"(?i)^(?:моля[ ,]+)?(?:редактирай|смени|обнови|замени|промени|добави|поправи|вмъкни|завърти|премахни|изтрий|пренапиши|задай|запиши в|сложи|допълни|replace|add|edit|update|delete|rotate|[a-z]{1,3}\d+\s*=)");
         var format=command.Success?command.Groups[1].Value:create?Regex.Match(task,@"(?i)\b(word|docx|excel|xlsx|pdf|pptx|powerpoint|презентация|уърд|ексел)\b").Value:"";
+        if(format==""&&create&&Regex.IsMatch(task,@"(?i)финансов отчет\s*:")&&task.Contains('|'))format="excel";
         if(format==""&&create){
             var plain=Regex.Match(task,@"(?i)\b(?:текстов файл|markdown|python файл|javascript файл|"+PlainFormats+@")\b");
             if(plain.Success&&(plain.Length>2||task.Contains("файл",StringComparison.OrdinalIgnoreCase)))format=plain.Value;
@@ -72,6 +73,7 @@ partial class Pilot {
         bool edit=!create&&(modify||format is "" or "doc"||documents.Any(d=>Path.GetExtension(d.Name).Equals(ext,StringComparison.OrdinalIgnoreCase)));
         if(documents.Count>0&&(format.Equals("doc",StringComparison.OrdinalIgnoreCase)||revision&&(format==""||original==ext&&!Regex.IsMatch(task,@"(?i)\b(?:нов|нова|ново|отделен|отделна|new)\b"))))edit=true;
         var direct=DirectChanges(ext,task);
+        if(ext==".xlsx"&&direct?.changes is [{op:"report"}])edit=false;
         if(Plain(ext)&&direct!=null&&direct.changes.Any(c=>c.op=="content"))edit=false;
         if(!edit&&ext==".docx"&&direct==null&&documents.Count==0)
             direct=ItemizedWordOffer(task);
@@ -83,10 +85,12 @@ partial class Pilot {
         if(m.Success&&ext!=".xlsx")return One("replace",m.Groups[1].Value,m.Groups[2].Value);
         if(Plain(ext))return LiteralFile(ext,task);
         if(ext==".xlsx"){
+            if(ExcelDirect(task) is {} direct)return direct;
+            if(Regex.IsMatch(task,@"(?i)^финансов отчет\s*:?$"))return One("report","","");
             m=Regex.Match(task,@"(?is)^(?:(?:задай|промени|запиши в)\s+)?(?:клетка\s+)?((?:[^!\n]+!)?[a-z]{1,3}\d+)\s*(?:=|на |:)\s*(.+)$");
             if(m.Success){
                 string val=m.Groups[2].Value;
-                return One(Regex.IsMatch(val,@"(?i)^=?(SUM|MIN|MAX|COUNT|AVERAGE)\(")?"formula":"cell",m.Groups[1].Value,val);
+                return One(Regex.IsMatch(val,@"(?i)^(?:=|(?:SUM|MIN|MAX|COUNT|AVERAGE|IF|ABS|ROUND)\(|[$]?[A-Z]{1,3}[$]?\d+\s*[-+*/%]|[0-9.]+\s*[*+/])")?"formula":"cell",m.Groups[1].Value,val);
             }
             m=Regex.Match(task,@"(?is)^(?:данни|добави ред|ред):\s*(.+)$");
             if(m.Success)return new("Таблица",m.Groups[1].Value.ReplaceLineEndings("\n").Split('\n',StringSplitOptions.RemoveEmptyEntries)
@@ -116,7 +120,7 @@ partial class Pilot {
     }
     static string[] Operations(string ext,bool edit)=>ext switch{
         ".docx"=>edit?["paragraph","heading","replace","table"]:["paragraph","heading","table"],
-        ".xlsx"=>["cell","row","formula"],
+        ".xlsx"=>edit?["cell","row","formula","chart"]:["cell","row","formula","chart","report"],
         ".csv" or ".tsv"=>edit?["replace","row","cell","remove","lines","append"]:["content","row"],
         _ when Plain(ext)=>edit?["replace","lines","insert","remove","append"]:["content"],
         ".pptx"=>edit?["slide","replace","delete"]:["slide"],
@@ -132,7 +136,7 @@ partial class Pilot {
         using var privateScope=recall.Private?new RecoveryScope([],Job.Summary,_=>{}).Activate():null;
         string spec=intent.Ext switch{
             ".docx"=>"heading и paragraph добавят заглавие и абзац с at празно. paragraph с at номер подменя абзац. Заглавието title се добавя автоматично при създаване.",
-            ".xlsx"=>"row с празно at добавя ред с колони в text разделени с |. Първо заглавен ред в нова таблица. cell за една стойност. За cell и formula at е адрес B2 или Лист!B2. formula допуска само SUM, AVERAGE, MIN, MAX, COUNT върху диапазон, напр. SUM(B2:B6).",
+            ".xlsx"=>"row с празно at добавя ред с колони в text разделени с |. Първо заглавен ред в нова таблица. cell за една стойност. За cell и formula at е адрес B2 или Лист!B2. formula допуска аритметика + - * / %, сравнения, IF, ROUND, ABS и SUM, AVERAGE, MIN, MAX, COUNT върху диапазон в листа. Например ROUND(B2*C2,2). Формули само с formula. chart след данните, at A1:C6 със заглавия и първа колона категории, text column|Заглавие или line|Заглавие или pie|Заглавие за една серия. За нов финансов отчет само report с празно at и text по един ред Период|Приходи|Разходи с числа без валута. Включва печалба, марж, общи суми и графика. Не измисляй липсващи суми.",
             ".pptx"=>"slide добавя слайд, at е кратко заглавие, text до 400 знака със смислени отделни редове. delete премахва слайд по номер в at.",
             _=>"page добавя страница, at е заглавие. rotate (text 90, 180 или 270), delete или rewrite (цял нов текст) с номер на страница в at. Не комбинирай replace с други операции."
         };

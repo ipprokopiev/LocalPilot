@@ -21,6 +21,10 @@ partial class Pilot
                 if (route.Argument == "") { input.Clear(); ShowKnowledge(); return; }
                 if (documents.Count != 0 || photo != null) { Inform("Премахни прикачените файлове, за да питаш само по базата знания."); return; }
                 await RunDocuments(route.Argument, route.Target == EntryPoint.Lookup); return;
+            case EntryPoint.Shelf: input.Clear();ShowShelf(route.Argument);return;
+            case EntryPoint.Demo: input.Clear();await ShowDemos(route.Argument);return;
+            case EntryPoint.Team: await RunTeam(route.Argument); return;
+            case EntryPoint.Mcp: await RunMcp(route.Argument); return;
             case EntryPoint.Schedule: input.Clear(); ShowSchedules(this, route.Argument); return;
             case EntryPoint.Skills: input.Clear(); ShowSkills(this); return;
         }
@@ -63,6 +67,7 @@ partial class Pilot
         }
         if(Observing && (resuming||search==null&&BlockedInObserve(input.Text))){Say("LocalPilot","Режим „Наблюдение“ • разрешени са въпроси и анализ. Смени режима от менюто на агента.");return;}
         if(search==null&&!resuming&&input.Text.Trim().Equals("/files",StringComparison.OrdinalIgnoreCase)){input.Clear();Say("LocalPilot",FileHelp);return;}
+        if(search==null&&!resuming&&UseComfy(input.Text.Trim())){await RunComfy(input.Text.Trim());return;}
         if (search == null && !resuming && PrepareScan()) return;
         if(search==null&&!resuming&&photo==null&&IsWorkflow(input.Text)){await RunDocuments();return;}
         if(search==null&&!resuming&&photo==null&&documents.Count==0&&RestoreEditTarget(input.Text))return;

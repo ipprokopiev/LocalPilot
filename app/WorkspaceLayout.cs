@@ -31,7 +31,7 @@ partial class Pilot
         pilotWeb.Click += (_, _) => InvokeAction("Уеб агент");
         tips.SetToolTip(pilotWeb, "Управлявай сайта от чата • /web");
         skillsKey.SetBounds(258, 2, 102, 40); skillsKey.ForeColor = Color.FromArgb(99, 55, 180); skillsKey.BackColor = Color.FromArgb(241, 235, 255);
-        skillsKey.Click += (_, _) => SkillMenu(); tips.SetToolTip(skillsKey, "Избери умение за следващото съобщение или добави ново.");
+        skillsKey.Click += (_, _) => SkillMenu(); tips.SetToolTip(skillsKey, "Инструменти, умения и разширения · Ctrl+Shift+L");
         scanButton.Width = 72; scanButton.Top = 2; scanButton.ForeColor = Color.Teal; scanButton.BackColor = Color.FromArgb(224, 246, 242);
         scanButton.Click += (_, _) =>
         {
