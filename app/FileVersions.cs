@@ -125,7 +125,7 @@ partial class Pilot {
         panel.Controls.AddRange([canvas,note,picker,menu]);
         var ext=Path.GetExtension(path);
         var stop=new CancellationTokenSource();
-        panel.Disposed+=(_,_)=>{stop.Cancel();stop.Dispose();if(filePane==panel)filePane=null;};
+        panel.Disposed+=(_,_)=>{if(stop.IsCancellationRequested)return;stop.Cancel();stop.Dispose();if(filePane==panel)filePane=null;};
         int page=1,request=0;
         var restore=Btn("Възстанови");var compare=Btn("Сравни");var close=Btn("Затвори");
         var back=Btn("‹");var forward=Btn("›");

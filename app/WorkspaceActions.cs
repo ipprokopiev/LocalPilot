@@ -38,6 +38,7 @@ partial class Pilot
         Add("Редактирай въпроса", () => { if (history.Count >= 2) input.Text = history[^2].content; input.Focus(); });
         Add("Експорт", () => { using var f = new SaveFileDialog { Filter = "Markdown|*.md", FileName = "Chat.md" }; if (f.ShowDialog() == DialogResult.OK) File.WriteAllText(f.FileName, log.Text); });
         input.MaxLength = 200000;
+        commands.Add("Canvas · работно пространство","Файлове",()=>OpenCanvas());
         foreach(var entry in FileCommands)commands.Add(entry.Label, "Файлове",()=>UseFileCommand(entry.Prefix));
         commands.Add("Режим на агента", "Настройки",()=>{var menu=new ContextMenuStrip();menu.Items.Add(AutonomyMenu());menu.Closed+=(_,_)=>BeginInvoke((Action)menu.Dispose);menu.Show(input,new Point(0,0));});
         commands.Add("Памет и контекст", "Настройки", OpenContext);

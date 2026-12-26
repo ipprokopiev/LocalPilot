@@ -58,6 +58,9 @@ partial class Pilot
     async Task RunCore(string? search = null, string? sources = null)
     {
         if (active != null) { Diagnostics.StopRequested(); active.Cancel(); return; }
+        if(search==null&&!resuming&&System.Text.RegularExpressions.Regex.Match(input.Text.Trim(),@"(?is)^/canvas(?:\s+(.*))?$") is {Success:true} canvasCommand){
+            input.Clear();OpenCanvas(instruction:canvasCommand.Groups[1].Value);return;
+        }
         if(Observing && (resuming||search==null&&BlockedInObserve(input.Text))){Say("LocalPilot","Режим „Наблюдение“ • разрешени са въпроси и анализ. Смени режима от менюто на агента.");return;}
         if(search==null&&!resuming&&input.Text.Trim().Equals("/files",StringComparison.OrdinalIgnoreCase)){input.Clear();Say("LocalPilot",FileHelp);return;}
         if (search == null && !resuming && PrepareScan()) return;

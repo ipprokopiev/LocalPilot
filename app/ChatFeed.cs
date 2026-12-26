@@ -75,7 +75,10 @@ partial class Pilot
             core.WebMessageReceived += (_, e) =>
             {
                 var payload = e.TryGetWebMessageAsString();
-                if (e.Source == "about:blank" && payload.Split(':', 2) is ["previewDoc" or "versionsDoc" or "openDoc" or "editDoc" or "showDoc", var docKey])
+                if(e.Source=="about:blank"&&payload.Split(':',3) is ["canvasText",var lang,var body]&&body.Length<=200000){
+                    BeginInvoke((Action)(()=>OpenCanvas(body,lang)));return;
+                }
+                if (e.Source == "about:blank" && payload.Split(':', 2) is ["canvasDoc" or "previewDoc" or "versionsDoc" or "openDoc" or "editDoc" or "showDoc", var docKey])
                 {
                     BeginInvoke((Action)(() => DocumentAction(payload.Split(':')[0], docKey))); return;
                 }
@@ -192,6 +195,10 @@ strong{font-weight:650}.note{font-size:14px;color:#637189;margin-bottom:9px}
 .reply-tools button{border:0;background:transparent;color:inherit;padding:5px 8px;cursor:pointer;display:flex;gap:7px;align-items:center;font:inherit;border-radius:9px}
 .reply-tools button:hover,.reply-tools button:focus-visible{background:#edf3ff;color:#2263e2}
 .reply-tools button:before{content:"";width:10px;height:12px;border:1.5px solid currentColor;border-radius:3px;box-shadow:-3px -3px 0 -1px white,-3px -3px 0 0 currentColor;margin:3px 0 0 3px}
+.snippet button.toCanvas,.reply-tools button.toCanvas{display:flex;width:auto;height:30px;padding:0 10px;background:#eeedff;color:#5744bb;font:600 13px "Segoe UI";align-items:center;gap:6px;border-radius:8px}
+.snippet button.toCanvas:before,.reply-tools button.toCanvas:before{content:"";width:11px;height:11px;border:1.5px solid currentColor;border-radius:3px;box-shadow:inset 4px 0 #b9b1f8;transform:none;margin:0;clip-path:none}
+.snippet button.toCanvas:after{display:none}
+.toCanvas:hover{filter:brightness(.96)}
 .reply-tools output{color:#087564}
 @media(max-width:500px){body{font-size:16px}main{padding:10px 6px 22px}.mine section{max-width:94%}.taskplan{padding:11px}}
 </style><main></main>
@@ -237,10 +244,16 @@ function node(tag,parent,txt,cls){let a=document.createElement(tag);if(cls)a.cla
 
 let serial=0;
 const command=/^(?:ollama|dotnet|winget|pip3?|python3?|py|npm|npx|node|yarn|pnpm|git|docker|curl|wget|ssh|powershell|pwsh|cmd|bash|sudo|apt|brew|cargo|java|javac|go|mkdir|cd|choco|conda|Get-ChildItem|Set-Location|Install-Module|Invoke-WebRequest)(?:\.exe)?\s+\S/i;
+function canvasLink(bar,text,lang){
+ if(!text.trim()||text.length>200000)return;
+ const b=node('button',bar,'Canvas','toCanvas');b.title='Редактирай в Canvas';
+ b.onclick=()=>window.chrome.webview.postMessage("canvasText:"+String(lang||"txt").replace(/[^a-z0-9+#]/ig,"").slice(0,20)+":"+text);
+}
 function copyReply(section,text){
  if(!section||!text.trim()||section.parentElement.querySelector('.reply-tools'))return;
  const bar=node('div',section.parentElement,null,'reply-tools');
  const button=node('button',bar,'Копирай отговора');
+ if(!section.parentElement.querySelector('.build-actions'))canvasLink(bar,text,'md');
  node('output',bar);
  button.onclick=()=>{
   button.dataset.copy=String(++serial);
@@ -254,6 +267,7 @@ function snippet(parent,lang,source,open=false){
  btn.title='Копирай';btn.setAttribute('aria-label','Копирай кода');btn.disabled=open||!source.trim();
  node('span',bar,lang||'Код');
  const result=node('output',bar,open?'Пише се…':'');
+ if(!open)canvasLink(bar,source,lang);
  const pre=node('pre',box,source);
  btn.onclick=()=>{
   btn.dataset.copy=String(++serial);
@@ -390,7 +404,7 @@ window.chrome.webview.addEventListener("message",e=>{
  if(m.mine)last.textContent=raw;else format(last,raw);
  if(m.docToken){
   const actions=node("div",a,null,"build-actions");
-  for(const [cmd,label] of [["previewDoc","Преглед"],["versionsDoc","Версии"],["showDoc","Покажи в папката"],["editDoc","Редактирай"],["openDoc","Отвори"]]){
+  for(const [cmd,label] of [...(m.editable?[["canvasDoc","Canvas"]]:[]),["previewDoc","Преглед"],["versionsDoc","Версии"],["showDoc","Покажи в папката"],["editDoc","Редактирай"],["openDoc","Отвори"]]){
    const b=node("button",actions,label);b.type="button";
    b.onclick=()=>window.chrome.webview.postMessage(cmd+":"+m.docToken);
   }
@@ -431,7 +445,7 @@ window.chrome.webview.postMessage("ready");
         if (exe != null && !mine) { buildToken = Guid.NewGuid().ToString("N"); buildActions.Add(buildToken, exe); }
         string? docToken = null;
         if (document != null && !mine && WrittenFile(document)) { docToken = Guid.NewGuid().ToString("N"); docActions.Add(docToken, document); }
-        Post(new { kind = "line", docToken, buildToken, who, text = msg, mine, img, time, step, build = step && building, note = !mine && time == null && who != "LocalPilot" && who != "LOCALPILOT" });
+        Post(new { kind = "line", docToken, editable=document!=null&&CanvasInput(document), buildToken, who, text = msg, mine, img, time, step, build = step && building, note = !mine && time == null && who != "LocalPilot" && who != "LOCALPILOT" });
         log.AppendText(who + "\n" + msg + "\n\n");
     }
 }

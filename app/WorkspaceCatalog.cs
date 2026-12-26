@@ -26,6 +26,7 @@ partial class Pilot
     {
         if (key == (Keys.Control | Keys.B) && split.Panel2Collapsed) { ToggleSidebar(); return true; }
         if (active != null) return false;
+        if (key == (Keys.Control | Keys.Shift | Keys.E)) { OpenCanvas(); return true; }
         if (key == (Keys.Control | Keys.K)) { CommandPalette(); return true; }
         if (key == (Keys.Control | Keys.N))
         {

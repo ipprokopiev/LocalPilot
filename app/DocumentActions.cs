@@ -31,6 +31,7 @@ partial class Pilot {
         if(!docActions.TryGetValue(token,out var path))return;
         try{
             if(!WrittenFile(path)){Inform("Не намирам файла в папката с документи.");return;}
+            if(command=="canvasDoc"){OpenCanvas(file:path);return;}
             if(command is "previewDoc" or "versionsDoc"){ShowFilePane(path,command=="versionsDoc");return;}
             if(command=="editDoc"){
                 if(active!=null){Inform("Изчакай текущата задача.");return;}
@@ -44,6 +45,7 @@ partial class Pilot {
     }
     ToolStripMenuItem WritingMenu(){
         var menu=new ToolStripMenuItem("Файлове");
+        menu.DropDownItems.Add("Canvas · текст и код",null,(_,_)=>OpenCanvas());
         foreach(var (label,cmd) in new[]{("Word","word"),("Excel","excel"),("PDF","pdf"),("PowerPoint","pptx")})
             menu.DropDownItems.Add(label,null,(_,_)=>{
                 if(active!=null)return;
@@ -146,9 +148,9 @@ partial class Pilot {
         await SaveDocumentCopy(ext,question,plan,path,result,languageNote,ct);
         if(direct==null&&lastSavedFile!=null)RememberWriter(ext,name);
     }
-    async Task SaveDocumentCopy(string ext,string question,DocPlan plan,string? path,ReadResult result,string languageNote,CancellationToken ct){
+    async Task SaveDocumentCopy(string ext,string question,DocPlan plan,string? path,ReadResult result,string languageNote,CancellationToken ct,bool canvas=false){
         bool edit=path!=null;
-        string title=edit?Path.GetFileNameWithoutExtension(path)!:plan.title;
+        string title=edit&&!canvas?Path.GetFileNameWithoutExtension(path)!:plan.title;
         if(title.StartsWith("LP-")&&title.Length>26)title=System.Text.RegularExpressions.Regex.Replace(title,@"^LP-(.*)-\d{8}-\d{6}-[a-f0-9]{8}$","$1");
         title=new string(title.Where(c=>char.IsLetterOrDigit(c)||c is ' ' or '-' or '_').Take(48).ToArray()).Trim();
         if(title=="")title="Документ";
@@ -163,7 +165,7 @@ partial class Pilot {
         }
         if(Observing)throw BadChange("Режим „Наблюдение“ не разрешава запис.");
         if(versionSource==null&&!AutoCopy(ext,plan)&&!AskUser(Notice.Write,edit?"Да запиша ли ново копие?":"Да създам ли файла?",info,"Запази",destination,preview)){
-            Say("LocalPilot","Отказано. Няма записан файл.");if(input.TextLength==0)input.Text=question;return;
+            Say("LocalPilot","Отказано. Няма записан файл.");if(!canvas&&input.TextLength==0)input.Text=question;return;
         }
         ct.ThrowIfCancellationRequested();
         Directory.CreateDirectory(WrittenFolder);
@@ -183,13 +185,16 @@ partial class Pilot {
                 parent=documents[0].FileName;
             TrackFileVersion(destination,parent,result.Output!);
         }catch(Exception ex){Diagnostics.Error("file.version",ex);Say("LocalPilot","Копието е записано, но историята на версиите е недостъпна.");}
-        var prompt=question+(documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name)));
-        replayedDocument=null;documents.Clear();documents.Add(new(destination));RefreshDocuments();
+        var prompt=question+(canvas||documents.Count==0?"":"\n📎 "+string.Join(", ",documents.Select(d=>d.Name)));
+        replayedDocument=null;
+        if(!canvas||photo==null&&(documents.Count==0||documents.Count==1&&documents[0].FileName==path)){
+            documents.Clear();documents.Add(new(destination));RefreshDocuments();
+        }
         string message=(edit?"Записах ново копие":"Създадох файл")+" • **"+Path.GetFileName(destination)+"**\n\n"+
-            "Отвори новия файл от бутона по-долу. Следващите промени ще са върху него."+
+            (canvas?"Записано от Canvas. Отвори копието или сравни версиите по-долу.":"Отвори новия файл от бутона по-долу. Следващите промени ще са върху него.")+
             (reflow?"\n\n"+info:"")+(ext==".xlsx"?"\n\nExcel ще преизчисли формулите при отваряне.":"");
         Say("LocalPilot",message,document:destination);
-        if(filePane is {IsDisposed:false}&&!driving&&!building)try{ShowFilePane(destination,false);}catch(Exception e){Diagnostics.Error("file.preview",e);}
+        if(filePane is {IsDisposed:false}&&filePane!=canvasHost&&!driving&&!building)try{ShowFilePane(destination,false);}catch(Exception e){Diagnostics.Error("file.preview",e);}
         history.Add(new("user",prompt));history.Add(new("assistant",message,Document:destination));Persist();
     }
 }

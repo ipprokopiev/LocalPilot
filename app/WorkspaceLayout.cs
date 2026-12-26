@@ -39,6 +39,11 @@ partial class Pilot
             documentMenu.Items.Clear(); ScanCommands(documentMenu); documentMenu.Show(scanButton, 0, scanButton.Height);
         };
         tips.SetToolTip(scanButton, "Разпознай текст или запиши в Word");
+        var canvasButton=Btn("◫  Canvas");
+        canvasButton.SetBounds(0,2,100,40);
+        canvasButton.ForeColor=Color.FromArgb(86,65,191);canvasButton.BackColor=Color.FromArgb(239,236,255);
+        canvasButton.Click+=(_,_)=>OpenCanvas();
+        tips.SetToolTip(canvasButton,"Текст и код с AI · Ctrl+Shift+E");
         void ShowWebKey()
         {
             watchCode.Width = bar.Width < 400 ? 126 : 134;
@@ -52,11 +57,13 @@ partial class Pilot
             scanButton.Visible = photo != null && room >= scanButton.Right;
             skillsKey.Left = photo == null ? pilotWeb.Right + 8 : scanButton.Right + 8;
             skillsKey.Visible = !watchCode.Visible && bar.Width >= skillsKey.Right + send.Width + 8;
+            canvasButton.Left=skillsKey.Right+8;
+            canvasButton.Visible=photo==null&&!watchCode.Visible&&room>=canvasButton.Right;
         }
         bar.SizeChanged += (_, _) => ShowWebKey();
 
         watchCode.VisibleChanged += (_, _) => ShowWebKey(); status.TextChanged += (_, _) => ShowWebKey();
-        bar.Controls.AddRange([keysAttach, removePhoto, pilotWeb, scanButton, skillsKey, watchCode, send]); box.Controls.AddRange([input, thumbnail, bar]);
+        bar.Controls.AddRange([keysAttach, removePhoto, pilotWeb, scanButton, skillsKey, canvasButton, watchCode, send]); box.Controls.AddRange([input, thumbnail, bar]);
         InitDocuments(box);
         thumbnail.VisibleChanged += (_, _) => ShowWebKey();
         thumbnail.Disposed += (_, _) => thumbnail.Image?.Dispose();
