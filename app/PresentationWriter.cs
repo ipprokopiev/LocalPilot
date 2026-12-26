@@ -64,6 +64,7 @@ partial class Pilot {
             var tree=SlideTree();
             long width=part.Presentation.SlideSize?.Cx?.Value??12192000,height=part.Presentation.SlideSize?.Cy?.Value??6858000;
             void Box(uint id,string name,double x,double y,double w,double h,string text,int points,string color,bool bold){
+                if(id!=2)points=FitSlide(text,points,bold,width*w,height*h);
                 var props=new P.ShapeProperties(
                     new A.Transform2D(new A.Offset{X=(long)(width*x),Y=(long)(height*y)},new A.Extents{Cx=(long)(width*w),Cy=(long)(height*h)}),
                     new A.PresetGeometry(new A.AdjustValueList()){Preset=A.ShapeTypeValues.Rectangle},new A.NoFill());

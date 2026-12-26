@@ -177,6 +177,10 @@ partial class Pilot {
         bool flow=knowledge==null&&IsWorkflow(question);
         bool scan=!flow&&knowledge==null&&IsScanRequest(question);
         var intent=flow||scan||knowledge!=null?null:DocumentIntent(question);
+        if(intent is {Edit:false,Ext:".docx",Direct:null}&&documents.Count==0&&ClarifyOffer(intent.TaskText) is {Length:>0} ask){
+            Say("LocalPilot",ask+" Допълни заданието в полето и го изпрати отново.");
+            input.SelectionStart=input.TextLength;input.Focus();return;
+        }
         bool find=knowledge!=null?direct:flow||scan||intent?.Direct!=null||intent?.TaskText==""||question.StartsWith("/find ",StringComparison.OrdinalIgnoreCase)||question.Equals("/stats",StringComparison.OrdinalIgnoreCase);
         var job=Job.Summary;
         var id=find?"Търсене":Pick(job);

@@ -189,6 +189,7 @@ partial class Pilot {
         foreach(var sheetPart in book.WorksheetParts){
             var ws=sheetPart.Worksheet!;
             RefreshNumbers(ws,changed);
+            if(fresh)FitSheet(ws);
             if(report){
                 var rows=ws.Descendants<S.Row>().ToArray();
                 foreach(var row in rows.Skip(1))foreach(var cell in row.Elements<S.Cell>()){

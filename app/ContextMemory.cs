@@ -68,7 +68,7 @@ partial class Pilot
     {
         if (!options.Remember) return [];
         var words = ContextWords(query);
-        var ranked = options.Facts.Where(f => f.Project == "" || f.Project == project).Reverse()
+        var ranked = options.Facts.Where(f => !f.Text.StartsWith(CorrectionPrefix,StringComparison.Ordinal) && (f.Project == "" || f.Project == project)).Reverse()
             .OrderByDescending(f => ContextWords(f.Text).Count(words.Contains) * 2 + (f.Project == "" ? 0 : 1));
         List<Fact> facts = []; int left = 2000;
         foreach (var fact in ranked)

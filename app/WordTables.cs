@@ -33,15 +33,16 @@ partial class Pilot {
                 new W.BottomMargin{Width="90",Type=W.TableWidthUnitValues.Dxa},
                 new W.TableCellRightMargin{Width=140,Type=W.TableWidthValues.Dxa}));
         int cols=rows[0].Length;
+        var widths=WordWidths(rows);
         var grid=new W.TableGrid();
-        for(int i=0;i<cols;i++)grid.Append(new W.GridColumn{Width=(9200/cols).ToString()});
+        for(int i=0;i<cols;i++)grid.Append(new W.GridColumn{Width=widths[i].ToString()});
         var table=new W.Table(props,grid);
         for(int i=0;i<rows.Count;i++){
             var row=new W.TableRow();
             if(i==0)row.Append(new W.TableRowProperties(new W.TableHeader()));
             for(int j=0;j<cols;j++){
                 var cellStyle=new W.TableCellProperties(
-                    new W.TableCellWidth{Type=W.TableWidthUnitValues.Pct,Width=(5000/cols).ToString()},
+                    new W.TableCellWidth{Type=W.TableWidthUnitValues.Pct,Width=(widths[j]*5000/9200).ToString()},
                     new W.Shading{Val=W.ShadingPatternValues.Clear,Fill=i==0?"10655F":i%2==1?"EAF3F5":"F6F9FB"});
                 var font=new W.RunProperties();
                 if(i==0||j==0)font.Append(new W.Bold());

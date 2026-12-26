@@ -28,7 +28,7 @@ partial class Pilot
             case EntryPoint.Schedule: input.Clear(); ShowSchedules(this, route.Argument); return;
             case EntryPoint.Skills: input.Clear(); ShowSkills(this); return;
         }
-        if(MemoryCommand(original))return;
+        if(TeachTerm(original.Trim())||MemoryCommand(original))return;
         LocalSkill? skill; string task;
         try { (skill, task) = ResolveSkill(ReadSkills(), original); }
         catch (Exception ex)
@@ -67,6 +67,7 @@ partial class Pilot
         }
         if(Observing && (resuming||search==null&&BlockedInObserve(input.Text))){Say("LocalPilot","Режим „Наблюдение“ • разрешени са въпроси и анализ. Смени режима от менюто на агента.");return;}
         if(search==null&&!resuming&&input.Text.Trim().Equals("/files",StringComparison.OrdinalIgnoreCase)){input.Clear();Say("LocalPilot",FileHelp);return;}
+        if(search==null&&!resuming&&PrepareAgentInput())return;
         if(search==null&&!resuming&&UseComfy(input.Text.Trim())){await RunComfy(input.Text.Trim());return;}
         if (search == null && !resuming && PrepareScan()) return;
         if(search==null&&!resuming&&photo==null&&IsWorkflow(input.Text)){await RunDocuments();return;}
@@ -211,13 +212,15 @@ partial class Pilot
             var requestContext = new ConversationRequest(question, submittedPhoto, sources,
                context.Length==0?null:context,tools,prior.Recent);
             var conversation = new ConversationEngine((messages, actions, stream, token) => Ask(name, messages, actions, token, stream), Act);
-            var response = await conversation.Respond(requestContext, chunk =>
+            bool review=enrich&&!recall.Private&&currentSkill.Value==null&&ComplexRequest(question);
+            var response = review?await ReviewedAnswer(requestContext,name,ct):await conversation.Respond(requestContext, chunk =>
             {
                 if (chunk.Length == 0 || IsDisposed) return;
                 if (!started) { Say(name, "", null, Duration(elapsed)); started = true; }
                 Post(new { kind = "chunk", text = chunk }); log.AppendText(chunk);
             }, text => Say(name, text, null, Duration(elapsed)), result => Say("РЕЗУЛТАТ", result), ct);
-            if (!tools) { Post(new { kind = "end" }); log.AppendText("\n\n"); }
+            if(review)Say(name,response.Answer??"",null,Duration(elapsed));
+            else if (!tools) { Post(new { kind = "end" }); log.AppendText("\n\n"); }
             if (response.Answer != null)
             {
                 var resultText=response.Answer;

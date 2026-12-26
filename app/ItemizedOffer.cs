@@ -4,19 +4,26 @@ using System.Text.RegularExpressions;
 partial class Pilot {
     // Only use local arithmetic when the entire item list can be accounted for.
     static DocPlan? ItemizedWordOffer(string task){
-        if(task.Length>12000||DocumentLanguage(task)!="bg"||
+        if(task.Length>12000)return null;
+        task=task.TrimEnd().TrimEnd('\\').TrimEnd();
+        var days=Regex.Match(task,@"(?i)[ ,;]+(?:и\s+)?валидност(?: на офертата)?\s*(?:от\s+)?([1-9]\d{0,3})\s*(?:дни|дена|ден)\.?$");
+        if(days.Success)task=task[..days.Index];
+        var tax=Regex.Match(task,@"(?i)[ ,;]+(?:и\s+)?(?:начисли|добави|сметни|изчисли)(?: общо с)?\s+(?:ддс\s*(?:от\s*)?\d{1,3}(?:[.,]\d{1,2})?\s*%|\d{1,3}(?:[.,]\d{1,2})?\s*%\s*ддс)\.?$");
+        var rate=tax.Success?VatRate(tax.Value):null;
+        if(tax.Success&&rate.HasValue)task=task[..tax.Index];
+        if(DocumentLanguage(task)!="bg"||
             !Regex.IsMatch(task,@"(?i)\bоферт(?:а|ата)\b")||
             Regex.IsMatch(task,@"(?i)без таблица|отстъпк|доставк|аванс|гаранц|надценк|\bс(?:ъс)?\s+ддс|валидност|получател|добави|включи|подпис|%"))return null;
-        task=task.TrimEnd().TrimEnd('\\').TrimEnd();
         const string quantity=@"(?<![\d.,\-])(?<qty>[1-9]\d{0,7})\s*(?:броя|брой|бр)\b\.?\s+";
         var starts=Regex.Matches(task,quantity,RegexOptions.IgnoreCase);
-        if(starts.Count is <2 or >498)return null;
+        if(starts.Count is <1 or >498)return null;
         string intro=task[..starts[0].Index].Trim().TrimEnd(':',',','-');
         var issuer=Regex.Match(intro,@"(?i)\bот\s+(.+?)\s+за\s*$");
         if(!Regex.IsMatch(intro,@"(?i)\bза\s*$")||intro.Contains('|'))return null;
         string source=issuer.Groups[1].Value.Trim();
         if(source.Length>120||Regex.IsMatch(intro,@"(?i)\b(?:до|към|за клиент|на името|със|адрес|формат на|език)\b"))return null;
         bool net=Regex.IsMatch(task,@"(?i)\bбез\s+ддс\b");
+        if(rate!=null&&!net)return null;
         var entries=new List<(string Description,int Quantity,decimal Unit)>();
         string? currency=null;
         foreach(Match start in starts){
@@ -46,7 +53,14 @@ partial class Pilot {
         if(source!="")changes.Add(new("heading","","Доставчик: "+(source.All(c=>!char.IsUpper(c))?source.ToUpperInvariant():source)));
         changes.Add(new("table","",string.Join("\n",rows)));
         changes.Add(new("heading","",(net?"Общо без ДДС: ":"Общо: ")+Money(entries.Sum(x=>x.Quantity*x.Unit))));
-        if(net)changes.Add(new("paragraph","","Всички цени са без ДДС."));
+        if(rate is decimal pct){
+            decimal sum=entries.Sum(x=>x.Quantity*x.Unit);
+            decimal vat=decimal.Round(sum*pct/100,2,MidpointRounding.AwayFromZero);
+            changes.Add(new("paragraph","","ДДС "+pct.ToString("0.##",CultureInfo.GetCultureInfo("bg-BG"))+"%: "+Money(vat)));
+            changes.Add(new("heading","","Общо с ДДС: "+Money(sum+vat)));
+        }
+        if(days.Success)changes.Add(new("paragraph","","Валидност на офертата: "+days.Groups[1].Value+(days.Groups[1].Value=="1"?" ден":" дни")));
+        if(net&&rate==null)changes.Add(new("paragraph","","Всички цени са без ДДС."));
         return new("Ценова оферта",changes);
     }
 }

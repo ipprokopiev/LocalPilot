@@ -114,7 +114,12 @@ partial class Pilot {
            (Regex.IsMatch(text,@"(?im)^\s*(?:задача|откъси|инструкции)\s*:")||
             Normalize(task).Length>=25&&normalized.Contains(Normalize(task),StringComparison.OrdinalIgnoreCase)))
             throw BadChange("В офертата е копирано заданието. Остави само съдържанието за клиента.");
-        if(fresh&&DocumentLanguage(task)=="bg"&&task.Contains("оферт",StringComparison.OrdinalIgnoreCase)&&ReadNetOffer(task) is {} expected){
+        if(fresh&&ItemizedWordOffer(task) is {} quote){
+            foreach(var part in quote.changes){
+                var expectedText=part.op=="table"?part.text.Replace('|',' '):part.text;
+                if(!normalized.Contains(Normalize(expectedText)))throw BadChange("Позициите, цените или общите суми не съвпадат със заданието.");
+            }
+        }else if(fresh&&DocumentLanguage(task)=="bg"&&task.Contains("оферт",StringComparison.OrdinalIgnoreCase)&&ReadNetOffer(task) is {} expected){
             if(OfferProduct(task) is {Length:>0} product&&!text.Contains(product,StringComparison.OrdinalIgnoreCase))
                 throw BadChange("Запази точното наименование: "+product);
             var actual=ReadNetOffer(text,Regex.IsMatch(task,@"(?i)общ\w* сум"));

@@ -29,7 +29,9 @@ partial class Pilot {
             if(ext==".docx"&&request!="")CheckWordResult(rendered,request,plan,source==null);
         }
         if(buffer.Length>FileLimit)throw BadChange("Резултатът надхвърля 25 MB.");
-        return buffer.ToArray();
+        var output=buffer.ToArray();
+        if(ext==".pdf"&&source==null)InspectPdf(output);
+        return output;
     }
     sealed record WriteIntent(string Ext,string TaskText,bool Edit,DocPlan? Direct);
     static bool WantsTable(string request)=>Regex.IsMatch(request,@"(?i)\b(?:таблиц[аи](?:та|те)?|таблич\w*|table)\b");

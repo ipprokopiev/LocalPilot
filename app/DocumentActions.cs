@@ -94,9 +94,12 @@ partial class Pilot {
         if(original!=null){bytes=new byte[original.Length];await original.ReadExactlyAsync(bytes,ct);}
         DocPlan plan;
         ReadResult result;
-        string feedback="",languageNote="";
+        string feedback="",languageNote="",previousProblem="";
         var tried=new HashSet<string>();
         var reviewer=ResolveAgent(AgentRole.Quality,name);
+        Say("LocalPilot","Инструмент · "+ext.TrimStart('.').ToUpperInvariant()+(edit?" · редакция":" · нов файл"),step:true);
+        if(direct!=null&&ext==".docx"&&direct.changes.Any(c=>c.text.StartsWith("Общо без ДДС:")))
+            Say("LocalPilot","Изчислих позициите · "+direct.changes.First(c=>c.text.StartsWith("Общо без ДДС:")).text,step:true);
         var rejected=new HashSet<string>();
         if(direct==null)Say("LocalPilot","Създаване · "+name+"   Проверка · "+reviewer,step:true);
         for(int attempt=1;;attempt++){
@@ -122,14 +125,27 @@ partial class Pilot {
                         throw BadChange("Използвай отделна операция formula за всяка формула.");
                 }
                 if(ext==".xlsx")plan=plan with{changes=plan.changes.Select(c=>c.op=="row"&&c.at is "default" or "append" or "end"?c with{at=""}:c).ToList()};
+                if(!edit&&direct==null)CheckRequirements(ext,task,plan);
                 string written=WrittenText(plan,edit);
+                if(direct==null&&!edit&&Prose(ext))CheckEquations(written);
                 languageNote=Prose(ext)?LanguageIssue(written,task):"";
                 if(direct==null&&languageNote!="")throw BadChange(languageNote);
                 status.Text="Проверявам документа преди запис…";
                 using var data=new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new WriteJob(bytes,plan,task)));
                 result=await RunDocumentWorker(data,ext,true,ct);
-                if(direct==null&&(inFileWorkflow||InAuto&&agentSettings.ReviewServer!=""))
+                if(!edit){
+                    string check=ext switch{
+                        ".pdf"=>"Визуална проверка на PDF · начало, среда и край",
+                        ".docx" when plan.changes.Any(c=>c.op=="table")=>"Проверих клетките и оразмерих колоните на таблицата",
+                        ".pptx"=>"Проверих дали текстът се побира в полетата",
+                        ".xlsx"=>"Оразмерих колоните и проверих изчисленията",
+                        _=>""};
+                    if(check!="")Say("LocalPilot",check,step:true);
+                }
+                if(direct==null&&(inFileWorkflow||InAuto&&agentSettings.ReviewServer!=""||ComplexRequest(task))){
                     await CheckCoverage(reviewer,ext,task,plan,ct);
+                    Say("LocalPilot","Проверих изискванията · "+reviewer,step:true);
+                }
                 if(ext==".docx"&&edit&&direct==null){
                     status.Text="Сверявам редакцията със задачата…";
                     await ReviewWordEdit(reviewer,task,plan,result.Output!,ct);
@@ -150,7 +166,11 @@ partial class Pilot {
                 rejected.Add(name);
                 if(InAuto&&profiles.Where(p=>p.Text&&!rejected.Contains(p.Id)).OrderByDescending(p=>p.Id==reviewer).ThenByDescending(p=>p.Score(Job.Reviewer)).FirstOrDefault() is {} alt){
                     name=alt.Id;Say("LocalPilot","Продължавам от оригинала с "+name,step:true);
-                }else if(feedback.StartsWith("Повторено"))throw BadChange("Спрях повторението. Последното проверено копие е запазено.");
+                    reviewer=ResolveAgent(AgentRole.Quality,name);
+                }else if(feedback.StartsWith("Повторено")){
+                    feedback="Повторен план. Изгради нов план от отделни операции. Поправи първоначалния проблем · "+Clip(previousProblem,160);
+                }
+                previousProblem=feedback;
                 Say("LocalPilot",$"Поправям предложението за {ext.TrimStart('.').ToUpperInvariant()} · {attempt+1}/3 · {feedback}",step:true);
             }
         }
