@@ -10,11 +10,11 @@ partial class Pilot {
         if(!Regex.IsMatch(text,@"(?i)\bбез\s+ДДС\b")||
             Regex.IsMatch(text,@"(?i)\b(?:с(?:ъс)?|вкл[.])\s+ДДС\b|отстъпк|надценк|[-−]\s*\d"))return null;
         var counts=Regex.Matches(text,@"(?i)(?<![\d.,])(\d{1,8})\s*(?:броя|брой|бр)\b");
-        var amounts=Regex.Matches(text,@"(?i)(?<![\d.,])(\d{1,9}(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d{1,2})?)\s*(евро\b|EUR\b|€|лв\b|BGN\b|USD\b|\$)");
+        var amounts=Regex.Matches(text,@"(?i)(?<![\d.,])(\d{1,9}(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d{1,2})?)\s*(евро\b|еур\b|EUR\b|€|лв\b|BGN\b|USD\b|\$)");
         if(counts.Count!=1||amounts.Count is <1 or >2)return null;
         decimal count=decimal.Parse(counts[0].Groups[1].Value,CultureInfo.InvariantCulture);
         string Currency(Match m)=>m.Groups[2].Value.ToLowerInvariant() switch{
-            "eur" or "евро" or "€"=>"евро","лв" or "bgn"=>"лв.",_=>"USD"};
+            "eur" or "еур" or "евро" or "€"=>"евро","лв" or "bgn"=>"лв.",_=>"USD"};
         decimal Value(Match m)=>decimal.Parse(Regex.Replace(m.Groups[1].Value,@"\s","").Replace(',','.'),CultureInfo.InvariantCulture);
         var unit=amounts[0];
         if(count<=0||!Regex.IsMatch(text[..unit.Index],@"(?i)(?:цена|единична)[^\n]{0,55}$")&&
@@ -110,6 +110,10 @@ partial class Pilot {
         string Normalize(string s)=>Regex.Replace(s.Trim(),@"\s+"," ");
         string normalized=Normalize(text);
         if(string.IsNullOrWhiteSpace(text))throw BadChange("Празен документ.");
+        if(fresh&&task.Contains("оферт",StringComparison.OrdinalIgnoreCase)&&
+           (Regex.IsMatch(text,@"(?im)^\s*(?:задача|откъси|инструкции)\s*:")||
+            Normalize(task).Length>=25&&normalized.Contains(Normalize(task),StringComparison.OrdinalIgnoreCase)))
+            throw BadChange("В офертата е копирано заданието. Остави само съдържанието за клиента.");
         if(fresh&&DocumentLanguage(task)=="bg"&&task.Contains("оферт",StringComparison.OrdinalIgnoreCase)&&ReadNetOffer(task) is {} expected){
             if(OfferProduct(task) is {Length:>0} product&&!text.Contains(product,StringComparison.OrdinalIgnoreCase))
                 throw BadChange("Запази точното наименование: "+product);

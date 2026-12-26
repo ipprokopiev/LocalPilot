@@ -199,6 +199,18 @@ partial class Pilot {
                 try{RunFileTool(".txt",new("tool","unzip","../test.txt"),[new("a.zip",[])]);throw new Exception("traversal");}
                 catch(InvalidDataException){CheckWritten(true,"zip traversal rejected");}
                 form.ClearAttachment();form.ClearChat();
+                const string shortOffer=@"направи ми word оферта за 10 броя бял пла  по 5еур без ддс и 30 броя черен ппла по 4еур\";
+                var plaPath=await Send(shortOffer,"Общо без ДДС: 170,00 €");
+                using(var doc=WordprocessingDocument.Open(plaPath,false)){
+                    var body=doc.MainDocumentPart!.Document!.Body!;
+                    var cells=body.Elements<DocumentFormat.OpenXml.Wordprocessing.Table>().Single()
+                        .Descendants<DocumentFormat.OpenXml.Wordprocessing.TableCell>().Skip(4).Select(c=>c.InnerText);
+                    CheckWritten(cells.SequenceEqual(["Бял PLA","10","5,00 €","50,00 €","Черен PLA","30","4,00 €","120,00 €"])&&
+                        !body.InnerText.Contains("Задача")&&!body.InnerText.Contains("направи ми"),"abbreviated euro, material and net totals");
+                }
+                if(Environment.GetEnvironmentVariable("LP_PLA_EXPORT") is string plaExport)File.Copy(plaPath,plaExport,true);
+                CheckWritten(ItemizedWordOffer(shortOffer.TrimEnd('\\').Replace("ппла","плат").Replace("еур","ЕУР"))!.changes.Any(x=>x.text.Contains("Черен плат")),"preserve fabric");
+                form.ClearAttachment();form.ClearChat();
                 const string offerRequest="създай ми нова оферта в word от изотбг за 10 броя бял пла по 5 евро без ддс и 20 броя черен пла по 6,5 евро";
                 var offerPath=await Send(offerRequest,"180,00 €");
                 using(var doc=WordprocessingDocument.Open(offerPath,false)){
