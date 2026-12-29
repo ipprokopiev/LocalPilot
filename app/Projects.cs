@@ -342,9 +342,13 @@ partial class Pilot {
             live?.Start("code");SetStage(editor+" · локални промени · проверени "+checkedEdits+" · отхвърлени "+rejected+"…");
             DisplayPatch(new(i,Preview:"@@ Файлове за преглед\n"+names.Replace(", ","\n")+"\n\n"+task));
             try{
+                var parallel=i==1&&!testOnly?await DistributedEdit(task,rows,ct):null;
+                if(parallel!=null)changes=parallel;
+                else{
                 var raw=await Ask(editor,[new{role="system",content=ProjectSelection.Prompt},new{role="user",content=task+live?.Context+ProjectContext()+"\n"+context+feedback+retry}],false,ct,part=>DisplayPatch(new(i,Delta:part)),selection.Schema(),true);
                 ct.ThrowIfCancellationRequested();
                 changes=selection.Apply(raw);
+                }
                 DisplayPatch(new(i,Diff:changes.Count==0?"Няма промени.":string.Join("\n",changes.Select(c=>c.Fix.Diff))));
                 if(changes.Count>0&&runTests&&!rebuild){
                     if((testOnly||check!=null)&&changes.Any(c=>TestSource(c.File.Relative)||!c.File.Relative.EndsWith(script==null?".cs":Path.GetExtension(script.File),StringComparison.OrdinalIgnoreCase)))

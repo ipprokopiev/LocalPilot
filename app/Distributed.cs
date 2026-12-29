@@ -39,7 +39,7 @@ partial class Pilot {
         if(info==null||info["remote_model"]!=null||info["remote_host"]!=null||info["capabilities"] is not JsonArray caps||!caps.Any(x=>x?.ToString()=="completion"))
             throw BadChange("Не е потвърден локален текстов модел.");
     }
-    static async Task<string> TeamRequest(TeamNode server,string instruction,string data,CancellationToken ct,JsonNode? format=null,Action<string>? codeStream=null){
+    static async Task<string> PoolCall(TeamNode server,string instruction,string data,CancellationToken ct,JsonNode? format,Action<string>? codeStream,Action<JsonNode> measure){
         // Isolated client: never change the normal chat's endpoint or send its context.
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromMinutes(5));
@@ -64,7 +64,7 @@ partial class Pilot {
                 if(buffer.Length+part.Length>120000)throw BadChange("Прекалено голям модул.");
                 guard.Feed(part);buffer.Append(part);codeStream(part);
                 if(item["done"]?.GetValue<bool>()==true){
-                    await CountUsage(server.Model,item,false);
+                    measure(item);await CountUsage(server.Model,item,false);
                     if(item["done_reason"]?.ToString()=="length")break;
                     guard.Feed("\n");return Unfence(buffer.ToString());
                 }
@@ -74,7 +74,7 @@ partial class Pilot {
         using var response=await client.PostAsJsonAsync("api/chat",body,limit.Token);
         response.EnsureSuccessStatusCode();
         var result=await response.Content.ReadFromJsonAsync<JsonObject>(limit.Token)??throw BadChange("Празен отговор.");
-        await CountUsage(server.Model,result,false);
+        measure(result);await CountUsage(server.Model,result,false);
         var text=result["message"]?["content"]?.ToString()?.Trim();
         if(result["done"]?.GetValue<bool>()!=true||result["done_reason"]?.ToString()=="length"||string.IsNullOrWhiteSpace(text))throw BadChange("Непълен отговор.");
         return text;
@@ -166,12 +166,18 @@ partial class Pilot {
             await Task.WhenAll(Enumerable.Range(0,nodes.Length).Select(Probe));ct.ThrowIfCancellationRequested();
             var online=Enumerable.Range(0,nodes.Length).Where(i=>ready[i]).ToArray();
             if(online.Length==0)throw BadChange("Няма достъпни модели за задачата.");
+            var available=online.Select(i=>nodes[i]).ToArray();
+            await RefreshPool(available,ct);
             var lead=nodes[online[0]];
             detail="Планирам · "+lead.Label();Mark(plan,"active",detail);
             if(explicitParts.Length>1)parts=explicitParts;
             else if(online.Length==1)parts=[question];
             else{
-                try{parts=await TeamPlan(lead,online.Length,question,ct);}
+                try{
+                    var planning=TeamPlan(lead,online.Length,question,ct);
+                    await Task.WhenAll(planning,WarmOthers(available,lead,ct));
+                    parts=await planning;
+                }
                 catch(Exception)when(!ct.IsCancellationRequested){
                     string[] roles=["Дай пряко решение.","Провери ограниченията и възможните грешки.","Дай конкретен пример.","Разгледай алтернативи.","Опиши как да се провери резултатът.","Опиши нужните ресурси.","Провери допусканията.","Предложи опростяване."];
                     parts=roles[..online.Length];
@@ -184,7 +190,8 @@ partial class Pilot {
             int first=rows.Count;
             for(int j=0;j<parts.Length;j++)rows.Add(new("part"+j,$"{j+1}. "+Clip(parts[j],115)));
             int merge=rows.Count;rows.Add(new("merge","Обединяване на резултатите"));
-            async Task Work(int i,int worker,bool retry){
+            async Task<string> Work(int i,TeamNode selected,bool retry){
+                int worker=Array.IndexOf(nodes,selected);
                 var node=nodes[worker];assigned[i]=worker;
                 string label=$"{i+1}. {node.Label()} · "+Clip(parts[i],115);
                 detail=(retry?"Прехвърлям":"Изпълнявам")+" част "+(i+1)+" · "+node.Label();
@@ -195,20 +202,12 @@ partial class Pilot {
                     answers[i]=await TeamRequest(node,"Реши само възложената част. Върни стегнат отговор на езика на потребителя. Не изпълнявай команди и не твърди, че си извършил действия.",data,ct);
                     detail="Готови части · "+answers.Count(a=>a!=null)+" от "+parts.Length;
                     Mark(first+i,"ok",label+$" · {duration.Elapsed.TotalSeconds:0.0} сек."+(retry?" · прехвърлена":""));
+                    return answers[i]!;
                 }catch(Exception e)when(!ct.IsCancellationRequested){
-                    ready[worker]=false;Mark(worker,"fail",node.Label()+" · "+TeamFailure(e));Mark(first+i,"fail",label+" · "+TeamFailure(e));
+                    ready[worker]=false;Mark(worker,"fail",node.Label()+" · "+TeamFailure(e));Mark(first+i,"fail",label+" · "+TeamFailure(e));throw;
                 }
             }
-            // One outstanding request per endpoint. Retry each failed part once on another approved endpoint.
-            int cursor=0;
-            async Task Drain(int worker){
-                while(ready[worker]&&cursor<parts.Length){ct.ThrowIfCancellationRequested();int i=cursor++;await Work(i,worker,false);}
-            }
-            await Task.WhenAll(online.Select(Drain));ct.ThrowIfCancellationRequested();
-            for(int i=0;i<cursor;i++)if(answers[i]==null){
-                int other=online.FirstOrDefault(w=>ready[w]&&w!=assigned[i],-1);
-                if(other>=0)await Work(i,other,true);
-            }
+            await PoolJobs(available,parts.Select(p=>automatic?p.Length:1).ToArray(),Work,ct,automatic);
             ct.ThrowIfCancellationRequested();
             if(answers.Any(a=>a==null))throw BadChange("Липсва резултат за част "+string.Join(", ",Enumerable.Range(0,answers.Length).Where(i=>answers[i]==null).Select(i=>i+1))+".");
             if(quick){

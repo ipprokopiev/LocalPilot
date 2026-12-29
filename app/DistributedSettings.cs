@@ -15,6 +15,8 @@ partial class Pilot {
             var b=Btn(label);b.SetBounds(x,y,w,40);d.Controls.Add(b);return b;
         }
         Caption("Разпределена работа",24,15,440,40,true);
+        var board=KeyAt("Табло · Ctrl+Shift+R",454,14,219);
+        board.Click+=(_,_)=>{d.DialogResult=DialogResult.Cancel;if(owner!=this)owner.DialogResult=DialogResult.Cancel;BeginInvoke((Action)ShowPool);};
         var close=KeyAt("×",685,14,40);close.DialogResult=DialogResult.Cancel;d.CancelButton=close;
         Caption("Запази модел от този компютър и поне един от LAN.",24,60,482,34);
         var home=KeyAt("Този компютър",541,55,183);

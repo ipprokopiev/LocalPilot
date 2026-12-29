@@ -24,6 +24,7 @@ partial class Pilot
     }
     bool WorkspaceKey(Keys key)
     {
+        if(key==(Keys.Control|Keys.Shift|Keys.R)){ShowPool();return true;}
         if (key == (Keys.Control | Keys.B) && split.Panel2Collapsed) { ToggleSidebar(); return true; }
         if (active != null) return false;
         if (key == (Keys.Control | Keys.Shift | Keys.L)) { ShowShelf(); return true; }

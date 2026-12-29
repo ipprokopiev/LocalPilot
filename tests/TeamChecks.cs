@@ -22,7 +22,7 @@ partial class Pilot {
                 await Task.Delay(2800);form.detect.Stop();form.resourceClock.Stop();
                 form.ClearChat();form.save.Checked=true;form.SetAutonomy(Autonomy.Standard);
                 form.history.Add(new("user","PRIVATE_HISTORY"));
-                int running=0,peak=0,requests=0;
+                int running=0,peak=0,requests=0,warmed=0;
                 var work=new List<(string host,string part)>();
                 var sent=new List<string>();
                 string mode="";
@@ -37,7 +37,9 @@ partial class Pilot {
                         var c=await server.GetContextAsync();requests++;
                         var resp=c.Response;object reply=new{};
                         switch(c.Request.Url!.AbsolutePath){
-                            case "/api/tags":reply=new{models=new[]{new{name=model}}};break;
+                            case "/api/tags":reply=new{models=new[]{new{name=model,size=1048576}}};break;
+                            case "/api/ps":reply=new{models=Array.Empty<object>()};break;
+                            case "/api/generate":warmed++;reply=new{done=true};break;
                             case "/api/show":reply=new{capabilities=new[]{mode=="embed"&&model=="B"?"embedding":"completion"}};break;
                             case "/api/chat":
                                 using(var r=new StreamReader(c.Request.InputStream)){
@@ -46,7 +48,24 @@ partial class Pilot {
                                     string data=body["messages"]![1]!["content"]!.ToString();
                                     sent.Add(data);
                                     string answer;
-                                    if(mode=="code"){
+                                    if(mode=="eight"){
+                                        if(body["format"]?["properties"]?["methods"]!=null)
+                                            answer=JsonSerializer.Serialize(new{methods=Enumerable.Range(1,7).Select(i=>$"int F{i}(int n)")});
+                                        else if(body["format"]==null){
+                                            running++;peak=Math.Max(peak,running);await Task.Delay(350);running--;
+                                            string code;
+                                            if(system.Contains("ONLY these signatures")){
+                                                int i=int.Parse(System.Text.RegularExpressions.Regex.Match(system,@"int F(\d)\(").Groups[1].Value);
+                                                code=$"public static class AppLogic {{ public static int F{i}(int n)=>n+{i}; }}";
+                                            }else code="class Program { static void Main(){ System.Console.WriteLine("+string.Join("+",Enumerable.Range(1,7).Select(i=>$"AppLogic.F{i}(2)"))+"); } }";
+                                            answer=code;
+                                        }else answer="""{"items":[{"id":1,"found":true,"line":1,"quote":"AppLogic.F1(2)"}]}""";
+                                    }else if(mode=="edit"){
+                                        running++;peak=Math.Max(peak,running);await Task.Delay(150);running--;
+                                        var choice=body["format"]!["properties"]!["edits"]!["items"]!["properties"]!["source"]!["enum"]![0]!.ToString();
+                                        answer=JsonSerializer.Serialize(new{edits=new[]{new{source=choice,replacement=choice.Split('|')[1].Replace("12","34")}}});
+                                    }else if(mode=="bench")answer="42";
+                                    else if(mode=="code"){
                                         if(body["format"]?["properties"]?["methods"]!=null)
                                             answer="""{"methods":["int Add(int x, int y)"]}""";
                                         else if(body["format"]==null&&body["stream"]?.GetValue<bool>()==true){
@@ -92,7 +111,7 @@ partial class Pilot {
                             screen.Save(Path.Combine(AppContext.BaseDirectory,"team.png"),System.Drawing.Imaging.ImageFormat.Png);
                             dialog.DialogResult=DialogResult.Cancel;continue;
                         }
-                        dialog.DialogResult=approve&&dialog.Text is "Да разпределя ли задачата?" or "Да пишат ли двата модела?"?DialogResult.OK:DialogResult.Cancel;
+                        dialog.DialogResult=approve&&dialog.Text is "Да разпределя ли задачата?" or "Да пишат ли двата модела?" or "Да разпределя ли програмирането?" or "Да разпределя ли редакцията?"?DialogResult.OK:DialogResult.Cancel;
                     }
                 };
                 timer.Start();
@@ -180,6 +199,87 @@ partial class Pilot {
                 Check(running==2,"two active calls");await form.Run();await pending;
                 Check(form.active==null&&form.history.Last().Plan?.Caption=="Спряно","stop all");
                 await Task.Delay(1300);
+                var load=new LoadInfo(31,32*GiB,21*GiB,[new("x","Test",8*GiB,3*GiB,0,45)]);
+                using(var stop=new CancellationTokenSource()){
+                    using var listener=new TcpListener(IPAddress.Loopback,0);
+                    listener.Start();
+                    var loop=SendMeters(listener,IPAddress.Loopback,()=>load,stop.Token);
+                    var sample=await FetchMeter(IPAddress.Loopback,((IPEndPoint)listener.LocalEndpoint).Port,stop.Token);
+                    Check(sample.Cpu==31&&sample.Free==21*GiB&&sample.Primary?.Busy==45&&sample.Primary.Free==5*GiB,"agent CPU RAM GPU VRAM");
+                    stop.Cancel();try{await loop;}catch(OperationCanceledException){}
+                }
+                using(var stop=new CancellationTokenSource()){
+                    using var listener=new TcpListener(IPAddress.Loopback,0);
+                    listener.Start();
+                    var loop=SendMeters(listener,IPAddress.Parse("192.168.10.11"),()=>load,stop.Token);
+                    try{await FetchMeter(IPAddress.Loopback,((IPEndPoint)listener.LocalEndpoint).Port,stop.Token);throw new Exception("accepted unauthorized client");}
+                    catch(IOException){}catch(InvalidDataException){}
+                    stop.Cancel();try{await loop;}catch(OperationCanceledException){}
+                    Check(true,"agent rejects different IP");
+                }
+                mode="bench";sent.Clear();
+                LocalStore.Write(PoolFile,new PoolOptions(false,true,true));form.nextBench=0;
+                await form.AutoBenchmark();
+                Check(sent.Count==2&&sent.All(x=>x=="17 + 25")&&PoolRead<Sample>(SampleFile).Count(x=>x.Kind=="Тест"&&x.Ok)==2,"daily benchmark both models");
+                form.nextBench=0;await form.AutoBenchmark();
+                Check(sent.Count==2,"no repeated benchmark");
+                LocalStore.Write(PoolFile,new PoolOptions(false,true,false));
+                form.capacity=new(load,[]);
+                await form.WarmOthers([a,b],a,default);
+                Check(warmed==1,"preload only idle partner");
+                form.capacity=new(load with{Free=512*MiB},[]);
+                await form.WarmNode(b,default);Check(warmed==1,"skip warm on memory pressure");
+                form.capacity=new(load,[]);
+                var synthetic=new Sample("","Тест",1000,10,true,DateTimeOffset.UtcNow);
+                Check(NodeScore([synthetic],load)>NodeScore([synthetic],load with{Cpu=97}),"load weighting");
+                Check(NodeScore([synthetic],load)>NodeScore([synthetic with{Ok=false}],load),"benchmark quality weighting");
+                int fast=0,slow=0;
+                var seq=await form.PoolJobs([a,b],Enumerable.Repeat(1,10).ToArray(),async(i,n,r)=>{
+                    if(n==a)fast++;else slow++;
+                    await Task.Delay(n==a?15:120);return i.ToString();
+                },default,false);
+                Check(fast>slow&&slow>0&&seq[9]=="9","faster model drains queue and order retained");
+                int[] hits=new int[4];
+                var retry=await form.PoolJobs([a,b],[1,1,1,1],async(i,n,r)=>{
+                    await Task.Delay(20);hits[i]++;if(n==a)throw new IOException();return i.ToString();
+                },default,false);
+                Check(retry.Length==4&&hits.Sum()==5&&PoolRead<BatchStat>(BatchFile).Last().Transfers==1,"retain successful parts after disconnect");
+                mode="edit";sent.Clear();peak=0;
+                var editFiles=Enumerable.Range(1,2).Select(i=>new SourceFile(Path.Combine(root,"Part"+i+".cs"),"Part"+i+".cs","int value = 12;",Encoding.UTF8,["int value = 12;"])).ToArray();
+                var lines=editFiles.Select(f=>new VisibleLine(f,1)).ToList();
+                var edits=await form.DistributedEdit("Замени 12 с 34",lines,default);
+                Check(peak==2&&edits?.Count==2&&edits.All(c=>c.Fix.Code.Contains("34")&&!File.Exists(c.File.PathName)),"isolated parallel diffs before commit");
+                Check(sent.All(s=>s.Contains("Part1.cs")!=s.Contains("Part2.cs")&&!s.Contains("PRIVATE_HISTORY")),"each editor receives its own excerpt");
+                form.ShowPool();await Task.Delay(250);
+                Check(form.poolBoard!.Controls.OfType<ListView>().Single().Items.Count==2,"live board");
+                using(var bitmap=new Bitmap(form.poolBoard.Width,form.poolBoard.Height)){
+                    form.poolBoard.DrawToBitmap(bitmap,form.poolBoard.ClientRectangle);
+                    bitmap.Save(Path.Combine(AppContext.BaseDirectory,"pool.png"),System.Drawing.Imaging.ImageFormat.Png);
+                }
+                form.poolBoard.Close();
+                var extra=Enumerable.Range(0,6).Select(_=>Listen()).ToArray();
+                var servers=extra.Select((l,i)=>Serve(l,"extra"+i)).ToArray();
+                try{
+                    mode="eight";peak=0;
+                    var fleet=new[]{a,b}.Concat(extra.Select((l,i)=>new TeamNode(l.Prefixes.Single(),"extra"+i))).ToArray();
+                    LocalStore.Write(NodeFile,fleet);
+                    using var local=TeamHttp(a.Address);
+                    routineApi.Value=local;
+                    const string goal="/exe конзолно приложение с много файлове";
+                    var plan=new WorkPlan(form,"A",goal);
+                    using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                    form.StartMonitor("A");
+                    var exe=await BuildProgram(goal,"A",root,limit.Token,s=>form.SetStage(s,s.StartsWith("Пиша")),form.StreamPart,work:plan,decide:(_,_,_)=>throw new Exception("rewrite"));
+                    form.EndMonitor("Готово");
+                    Check(peak==8&&plan.PairedCode&&AppSources(Path.GetDirectoryName(exe)!).Length==8,"eight simultaneous writers, eight compiled files");
+                    using var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})!;
+                    await proc.WaitForExitAsync(limit.Token);
+                    Check(proc.ExitCode==0&&proc.StandardOutput.ReadToEnd().Trim()=="42","eight modules return 42");
+                }finally{
+                    routineApi.Value=null;LocalStore.Write(NodeFile,new[]{a,b});
+                    foreach(var l in extra)l.Close();
+                    try{await Task.WhenAll(servers);}catch(HttpListenerException){}catch(ObjectDisposedException){}
+                }
                 if(Environment.GetEnvironmentVariable("LP_TEST_CODE_MODEL") is {} coder){
                     mode="code";work.Clear();
                     LocalStore.Write(NodeFile,new[]{a,new TeamNode(HomeOllama,coder)});

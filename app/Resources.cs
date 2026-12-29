@@ -76,7 +76,7 @@ partial class Pilot {
         resourceBar.SizeChanged+=(_,_)=>DrawResources();
         resourceClock.Tick+=async(_,_)=>await SampleResources();
         Shown+=async(_,_)=>{resourceClock.Start();await SampleResources();};
-        FormClosed+=(_,_)=>{resourceClock.Dispose();_ = Task.Run(hardware.Dispose);};
+        FormClosed+=(_,_)=>{StopMeter();resourceClock.Dispose();_ = Task.Run(hardware.Dispose);};
     }
     async Task SampleResources(){
         if(sampling||IsDisposed)return;
@@ -88,6 +88,7 @@ partial class Pilot {
             resourceClock.Interval=WindowState==FormWindowState.Minimized&&active==null?15000:3000;
             capacity=new(load,resident,hotSamples>=2);
             DrawResources();
+            _=AutoBenchmark();
             if(Environment.TickCount64<nextResident)return;
             nextResident=Environment.TickCount64+15000;
             using var timeout=new CancellationTokenSource(1000);
