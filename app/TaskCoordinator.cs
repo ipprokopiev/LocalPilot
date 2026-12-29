@@ -97,6 +97,9 @@ partial class Pilot
         }
         bool localPc = desktop && NativeCommand(input.Text) != null;
         var job = localPc ? Job.PC : desktop ? Job.Vision : editing || resuming || newScript != null ? Job.Code : Classify(search ?? input.Text.Trim(), search != null);
+        if(search==null&&!resuming&&!editing&&newScript==null&&UseParallelChat(input.Text.Trim(),job)){
+            await RunTeam(input.Text.Trim(),true);return;
+        }
         string? name = localPc ? "Windows" : Pick(job);
         if (name == null) { Inform(Unavailable(job)); return; }
         if (job == Job.Code && InAuto) name = ResolveAgent(AgentRole.Writer, name);

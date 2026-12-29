@@ -142,7 +142,31 @@ partial class Pilot {
                         _=>""};
                     if(check!="")Say("LocalPilot",check,step:true);
                 }
-                if(direct==null&&(inFileWorkflow||InAuto&&agentSettings.ReviewServer!=""||ComplexRequest(task))){
+                bool language=direct==null&&Prose(ext)&&System.Text.RegularExpressions.Regex.IsMatch(written,@"\p{L}{2,}[\s,]+\p{L}{2,}");
+                bool coverage=direct==null&&(inFileWorkflow||InAuto&&agentSettings.ReviewServer!=""||ComplexRequest(task));
+                async Task<string> Language(){
+                    try{
+                        var note=await Proofread(reviewer,written,task,ct);
+                        return note+(written.Length>4800?" Проверен е откъс от първите 4800 знака.":"");
+                    }catch(Exception)when(!ct.IsCancellationRequested){
+                        return "Моделът не завърши езиковата проверка. Прегледай текста преди запис.";
+                    }
+                }
+                var partner=language&&coverage?ParallelReviewer():null;
+                if(partner!=null){
+                    var payload=CoveragePayload(ext,task,plan);
+                    if(AskUser(Notice.Access,"Да проверя ли паралелно?","Основният модел проверява езика. Вторият получава показаните данни за проверка на изискванията. Използвай доверена мрежа. HTTP е некриптиран.","Провери",partner.Label(),payload)){
+                        Say("LocalPilot","Език · "+reviewer+"   Изисквания · "+partner.Label(),step:true);
+                        var check=ParallelCoverage(partner,ext,payload,reviewer,ct);
+                        var proof=Language();
+                        await Task.WhenAll(check,proof);
+                        languageNote=await proof;
+                        language=false;
+                        Say("LocalPilot","Проверих изискванията за документа.",step:true);
+                    }else{
+                        CheckReview(await CoverageQuery(reviewer,payload,ct,null),ext);
+                    }
+                }else if(coverage){
                     await CheckCoverage(reviewer,ext,task,plan,ct);
                     Say("LocalPilot","Проверих изискванията · "+reviewer,step:true);
                 }
@@ -150,14 +174,9 @@ partial class Pilot {
                     status.Text="Сверявам редакцията със задачата…";
                     await ReviewWordEdit(reviewer,task,plan,result.Output!,ct);
                 }
-                if(direct==null&&Prose(ext)&&System.Text.RegularExpressions.Regex.IsMatch(written,@"\p{L}{2,}[\s,]+\p{L}{2,}")){
+                if(language){
                     status.Text="Проверявам езика, правописа и граматиката…";
-                    try{
-                        languageNote=await Proofread(reviewer,written,task,ct);
-                        if(written.Length>4800)languageNote+=" Проверен е откъс от първите 4800 знака.";
-                    }catch(Exception ex)when(ex is not OperationCanceledException){
-                        languageNote="Моделът не завърши езиковата проверка. Прегледай текста преди запис.";
-                    }
+                    languageNote=await Language();
                 }
                 ct.ThrowIfCancellationRequested();
                 break;

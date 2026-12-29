@@ -50,7 +50,7 @@ partial class Pilot
             else prompt += GenerationChecks(question);
             var messages = new List<object> { new { role = "system", content = prompt }, new { role = "user", content = question + work?.Context } };
             if (fallback) { messages.Add(new { role = "assistant", content = code }); messages.Add(new { role = "user", content = "Preserve the application and return the corrected full file. Compiler errors: " + errors }); }
-            code = await GenerateWithHandoff(work?.Writers ?? [name], messages, question, temp, ct, tell, stream, work);
+            code = (!fallback && work != null ? await work.WritePair(question, tell, stream, ct) : null) ?? await GenerateWithHandoff(work?.Writers ?? [name], messages, question, temp, ct, tell, stream, work);
             work?.SyncGenerated(code);
         }
         if (existingCode == null) { await Generate(false); if (string.IsNullOrWhiteSpace(code)) throw new InvalidDataException("Празен код."); work?.Mark("code", "ok"); } else code = existingCode;
@@ -97,7 +97,7 @@ partial class Pilot
         TestResult? acceptedTest = null;
         var gapAttempts = new Dictionary<int, int>();
         bool verifyingGap = false;
-        bool preferModules = work?.Complex == true || existingCode != null && Modules(existingCode, true).Count > 1;
+        bool preferModules = work?.PairedCode == true || work?.Complex == true || existingCode != null && Modules(existingCode, true).Count > 1;
         async Task<(int code, string log)> PublishSources(Dictionary<string, string> files)
         {
             foreach (var old in AppSources(temp)) File.Delete(old);
