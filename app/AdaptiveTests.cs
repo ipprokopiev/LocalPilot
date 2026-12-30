@@ -97,6 +97,9 @@ partial class Pilot {
                     ct.ThrowIfCancellationRequested();
                     if(!confirm(title,preview))throw new NoCoverage("Планът не е одобрен. Не са изпълнени предложените тестове.");
                     return proposal;
+                }catch(HttpRequestException e)when(e.StatusCode==System.Net.HttpStatusCode.BadRequest){
+                    ct.ThrowIfCancellationRequested();
+                    throw new NoCoverage("Ollama отказа заявката за тестов план (HTTP 400).");
                 }catch(Exception e)when(e is JsonException or InvalidDataException){
                     if(Examiner!=null)GradeNode(Examiner,"Тестер",false,0);
                     reason="\nTry again. "+Clip(e.Message);

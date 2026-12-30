@@ -88,14 +88,14 @@ partial class Pilot {
         }
         response.EnsureSuccessStatusCode();
     }
-    static async Task<string> Ask(string name,List<object> messages,bool tools,CancellationToken ct,Action<string>? stream=null,JsonNode? schema=null,bool repair=false){
+    static async Task<string> Ask(string name,List<object> messages,bool tools,CancellationToken ct,Action<string>? stream=null,JsonNode? schema=null,bool repair=false,bool generatingCode=false){
         var scope=RecoveryScope.Current;
         bool images=scope!=null&&messages.Any(m=>m is JsonObject node?node.ContainsKey("images"):m is IDictionary<string,object> dict?dict.ContainsKey("images"):m.GetType().GetProperty("images")!=null);
         string current=scope?.Next(name,images)??name;
         while(true){
             ct.ThrowIfCancellationRequested();
             if(scope!=null)current=scope.Fit(current,images);
-            try{return await AskOnce(current,messages,tools,ct,stream,schema?.DeepClone(),repair);}
+            try{return await AskOnce(current,messages,tools,ct,stream,schema?.DeepClone(),repair,generatingCode);}
             catch(ServerFailure failure){
                 scope?.Failed(current);
                 string health="unavailable";

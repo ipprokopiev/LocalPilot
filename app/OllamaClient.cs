@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 partial class Pilot
 {
-    static async Task<string> AskOnce(string name, List<object> messages, bool tools, CancellationToken ct, Action<string>? stream = null, JsonNode? schema = null, bool repair = false)
+    static async Task<string> AskOnce(string name, List<object> messages, bool tools, CancellationToken ct, Action<string>? stream = null, JsonNode? schema = null, bool repair = false, bool generatingCode = false)
     {
         using var modelCall = Diagnostics.Request(name, stream != null, schema != null || tools);
         try
@@ -17,7 +17,7 @@ partial class Pilot
             if (tools) body["format"] = JsonNode.Parse("""{"type":"object","properties":{"answer":{"type":"string"},"action":{"enum":["done","list","read","write","folder","notepad","calculator"]},"file":{"type":"string"},"content":{"type":"string"}},"required":["answer","action","file","content"]}""");
             if (stream != null)
             {
-                using var response = await SendChat(api,body,ct);
+                using var response = await SendChat(api,body,ct,generatingCode);
                 await CheckOllama(response, ct);
                 using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
                 var buf = new System.Text.StringBuilder();
@@ -25,7 +25,7 @@ partial class Pilot
                 {
                     var item = JsonNode.Parse(line)!;
                     if (item["error"] != null) throw new Exception(item["error"]!.ToString());
-                    var chunk = item["message"]?["content"]?.ToString() ?? ""; modelCall?.Part(chunk.Length); buf.Append(chunk); stream(chunk);
+                    var chunk = item["message"]?["content"]?.ToString() ?? item["response"]?.ToString() ?? ""; modelCall?.Part(chunk.Length); buf.Append(chunk); stream(chunk);
                     if (item["done"]?.GetValue<bool>() == true)
                     {
                         await CountUsage(name, item);

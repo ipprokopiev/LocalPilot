@@ -51,7 +51,7 @@ partial class Pilot {
         };
         if(format!=null)body["format"]=format;
         if(codeStream!=null){
-            using var reply=await SendChat(client,body,limit.Token);
+            using var reply=await SendChat(client,body,limit.Token,generatingCode:true);
             reply.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await reply.Content.ReadAsStreamAsync(limit.Token));
             var buffer=new System.Text.StringBuilder();
@@ -59,7 +59,7 @@ partial class Pilot {
             while(await reader.ReadLineAsync(limit.Token) is {} line){
                 var item=JsonNode.Parse(line)??throw BadChange("Невалиден отговор.");
                 if(item["error"]!=null)throw BadChange("Грешка от модела за програмиране.");
-                var part=item["message"]?["content"]?.ToString()??"";
+                var part=item["message"]?["content"]?.ToString() ?? item["response"]?.ToString()??"";
                 if(buffer.Length+part.Length>120000)throw BadChange("Прекалено голям модул.");
                 guard.Feed(part);buffer.Append(part);codeStream(part);
                 if(item["done"]?.GetValue<bool>()==true){

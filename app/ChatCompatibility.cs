@@ -17,7 +17,7 @@ partial class Pilot{
         if(Has("does not support chat","does not support generate","does not support completion","not a chat model"))return "model";
         return "request";
     }
-    static async Task<HttpResponseMessage> SendChat(HttpClient client,JsonObject input,CancellationToken ct){
+    static async Task<HttpResponseMessage> SendChat(HttpClient client,JsonObject input,CancellationToken ct,bool generatingCode=false){
         var body=input;
         for(int i=0;;i++){
             ct.ThrowIfCancellationRequested();
@@ -45,13 +45,30 @@ partial class Pilot{
                         messages[0]!["content"]=messages[0]!["content"]?.ToString()+"\n"+hint;
                     else messages.Insert(0,new JsonObject{["role"]="system",["content"]=hint});
                     body["format"]="json";adjustment="с обикновен JSON";
-                }else if(cause=="format"&&body["format"]?.ToString()=="json"){
+                }else if((cause=="format"||cause=="request")&&body["format"]?.ToString()=="json"){
                     body.Remove("format");adjustment="с указания за JSON в заявката";
                 }else if(cause=="options"){
                     bool changed=body.Remove("keep_alive");
                     if(body["options"] is JsonObject options)changed|=options.Remove("num_thread")|options.Remove("num_predict");
                     if(changed)adjustment="с настройките на сървъра";
                 }
+            }
+            // Retry only a rejected source request, before any stream data was accepted.
+            if(generatingCode && adjustment=="" && (cause is "model" or "request" or "options") &&
+               input["stream"]?.GetValue<bool>()==true && input["format"]==null && input["tools"]==null &&
+               input["messages"] is JsonArray pair && pair.Count==2 &&
+               pair[0]?["role"]?.ToString()=="system" && pair[1]?["role"]?.ToString()=="user" &&
+               pair.All(m=>m?["images"]==null && m?["content"] is JsonValue)){
+                Diagnostics.BadRequest(cause,true);
+                RecoveryScope.Current?.Tell("Ollama 400 · опит за генериране на код със същия модел");
+                var payload=new {model=input["model"]!.ToString(),system=pair[0]!["content"]!.ToString(),
+                    prompt=pair[1]!["content"]!.ToString(),stream=true};
+                using var alternate=new HttpRequestMessage(HttpMethod.Post,"api/generate"){Content=JsonContent.Create(payload)};
+                var result=await client.SendAsync(alternate,HttpCompletionOption.ResponseHeadersRead,ct);
+                if(result.StatusCode!=HttpStatusCode.BadRequest)return result;
+                result.Dispose();
+                Diagnostics.BadRequest(cause,false);
+                throw new ServerFailure(cause,HttpStatusCode.BadRequest);
             }
             Diagnostics.BadRequest(cause,adjustment!="");
             if(adjustment=="")throw new ServerFailure(cause,HttpStatusCode.BadRequest);

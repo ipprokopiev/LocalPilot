@@ -63,7 +63,7 @@ partial class Pilot{
             var guard=new CodeGuard();
             try{
                 if(prefix.Length>0)guard.Feed(prefix);
-                var answer=await Ask(model,messages,false,ct,part=>{guard.Feed(part);stream?.Invoke(part);});
+                var answer=await Ask(model,messages,false,ct,part=>{guard.Feed(part);stream?.Invoke(part);},generatingCode:true);
                 guard.Feed("\n");
                 var joined=JoinContinuation(prefix,answer);
                 var extra=ParseProgram(joined).GetDiagnostics().FirstOrDefault(d=>d.Id=="CS1022");

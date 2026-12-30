@@ -12,6 +12,15 @@ partial class Pilot {
             }
             var parsed=JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;
             var id=parsed["model"]!.ToString();
+            if(id=="legacy"){
+                if(req.RequestUri!.AbsolutePath=="/api/chat")
+                    return new(System.Net.HttpStatusCode.BadRequest){Content=new StringContent("PRIVATE_DATA model does not support chat")};
+                if(req.RequestUri.AbsolutePath!="/api/generate" || parsed["think"]!=null || parsed["format"]!=null ||
+                   !parsed["prompt"]!.ToString().Contains("17+25") || !parsed["system"]!.ToString().Contains("C#"))
+                    throw new Exception("invalid source fallback");
+                Calls.Add("generate");
+                return new(){Content=new StringContent("""{"response":"class Program { static void Main() { System.Console.WriteLine(17+25); } }","done":true}""")};
+            }
             if(id=="badformat"&&parsed["format"] is JsonObject)return new(System.Net.HttpStatusCode.BadRequest){Content=new StringContent("PRIVATE_DATA invalid schema")};
             if(id=="badformat"&&(parsed["format"]?.ToString()!="json"||!parsed["messages"]!.ToString().Contains("required")))throw new Exception("schema lost");
             if(id=="long")return new(System.Net.HttpStatusCode.BadRequest){Content=new StringContent("PRIVATE_DATA input exceeds the context length")};
@@ -29,6 +38,13 @@ partial class Pilot {
         using var client=new HttpClient(handler){BaseAddress=api.BaseAddress};
         var original=api;api=client;
         try{
+            var path400=await BuildProgram("/exe конзолно приложение за 17+25","legacy",root,default,Console.WriteLine,
+                allowTest:_=>true,session:new TestSession("legacy",(_,_)=>true));
+            AssertRecovery(handler.Calls.Count(x=>x=="generate")==1 && File.Exists(path400) &&
+                File.ReadAllText(Path.Combine(Path.GetDirectoryName(path400)!,"tests.txt")).Contains("Без функционална проверка"),"400 on test plan preserves EXE without false pass");
+            using(var app400=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path400){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})!)
+                AssertRecovery(app400.WaitForExit(5000)&&app400.ExitCode==0&&app400.StandardOutput.ReadToEnd().Trim()=="42","alternate API EXE prints 42");
             var schema=JsonNode.Parse("""{"type":"object","required":["test"]}""");
             AssertRecovery(await Ask("badformat",[new{role="user",content="sample"}],false,default,null,schema)=="OK","schema rejected then JSON retry");
             try{await Ask("long",[],false,default);throw new Exception("incorrect retry");}
