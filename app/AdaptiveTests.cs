@@ -60,6 +60,7 @@ partial class Pilot {
         public VisualCheck? Visual;
         public Action<TestEvent>? Live;
         public bool SkipFrames,Generated;
+        public string[] AutoChecks=[];
         readonly Dictionary<string,(Plan plan,Widget[] controls)> ui=new();
         readonly Dictionary<string,Examples> console=new();
         readonly HashSet<(string key,string input)> disputedChecked=[];
@@ -133,7 +134,7 @@ partial class Pilot {
             {"type":"object","properties":{"cases":{"type":"array","maxItems":4,"items":{"type":"object","properties":{"steps":{"type":"array","maxItems":12,"items":{"type":"object","properties":{"action":{"enum":["set","click","wait","menu","file","restart"]},"id":{"type":"integer"},"value":{"type":"string"}},"required":["action","id","value"]}},"target":{"type":"integer"},"match":{"enum":["equals","contains","number"]},"expected":{"type":"string"}},"required":["steps","target","match","expected"]}}},"required":["cases"]}
             """;
             string Validate(Plan p){
-                if(p.cases==null||p.cases.Length is <1 or >4)throw new InvalidDataException("Missing cases.");
+                if(p.cases==null||p.cases.Length<1||p.cases.Length>(AutoChecks.Length>0?6:4))throw new InvalidDataException("Missing cases.");
                 var details=new StringBuilder();int i=0;
                 Widget Get(int id)=>widgets.FirstOrDefault(w=>w.Id==id)??throw new InvalidDataException("Unknown control id.");
                 var unique=new HashSet<string>();
@@ -178,6 +179,7 @@ partial class Pilot {
                 return details.ToString();
             }
             var scripted=Generated?goal.ReplaceLineEndings("\n").Split('\n').Where(s=>s.StartsWith("@test ")).ToArray():[];
+            if(Generated&&AutoChecks.Length>0)scripted=AutoChecks;
             Plan plan;
             if(scripted.Length==0)plan=await Propose<Plan>(goal,spec,schema,Validate,key,ct);
             else{

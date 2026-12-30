@@ -51,10 +51,12 @@ partial class Pilot
             if (work?.Complex == true) prompt = "Write complete .NET 10 WinForms C# with multiple independent top-level classes in one source stream. The host separates classes into files. Use all usings first. No namespace. Use a short Program class with [STAThread] Main, ApplicationConfiguration.Initialize() and Application.Run(new MainForm()). Keep the implementation small: normally just Program and MainForm : Form, one constructor per class. Add separate classes only for substantial domain logic. Avoid redundant layers, duplicated methods, unused code, comments, empty handlers and sample data. Use simple event lambdas or methods; every handler must be wired and fully implemented. Add each control to its parent with Controls.Add or Controls.AddRange. Use a layout panel or explicit non-overlapping positions with sufficient form ClientSize. Handle empty inputs, initial state and updates. Implement every original requirement fully. Bulgarian UI, no placeholders, scripts, markdown, external packages, designer, InitializeComponent or partial classes. Return only compilable source.";
             if (terminal) prompt = "Return complete C# .NET 10 console source for Program.cs only. No markdown, GUI, external packages or shell commands. Use stdin and stdout with UTF-8. Read only requested input, handle invalid data and EOF, produce exact requested output, no pauses or extra prompts. Finish after processing. Use Bulgarian for user messages.";
             else prompt += GenerationChecks(question);
+            if(!terminal&&DefaultAppearance(question))prompt+=DesignBrief;
             if(database)prompt+=DatabaseHint;
             var messages = new List<object> { new { role = "system", content = prompt }, new { role = "user", content = question + work?.Context } };
             if (fallback) { messages.Add(new { role = "assistant", content = code }); messages.Add(new { role = "user", content = "Preserve the application and return the corrected full file. Compiler errors: " + errors }); }
             code = (!fallback && work != null ? await work.WritePair(question, tell, stream, ct) : null) ?? await GenerateWithHandoff(work?.Writers ?? [name], messages, question, temp, ct, tell, stream, work);
+            if(!terminal&&work?.Data==null)code=DressWindow(code,question);
             work?.SyncGenerated(code);
         }
         if (existingCode == null) { await Generate(false); if (string.IsNullOrWhiteSpace(code)) throw new InvalidDataException("Празен код."); work?.Mark("code", "ok"); } else code = existingCode;
@@ -165,6 +167,7 @@ partial class Pilot
                 if (testing == true)
                 {
                     session!.Examiner=work?.Examiner;
+                    session.AutoChecks=work?.AutoChecks??[];
                     if (!terminal) session!.Visual?.Begin(); tell("Тествам · " + (terminal ? "конзолен вход и изход" : StageName(TestKind(question))) + "…");
                     try { result = terminal ? await session!.ConsoleTest(app, exe, null, question, Clip(code, 850), ct) : await Task.Run(() => WindowTests.Run(exe, question, ct, session!, app), ct); }
                     catch (NoCoverage e)

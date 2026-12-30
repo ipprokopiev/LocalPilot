@@ -104,6 +104,8 @@ partial class Pilot {
             }
         }
         """;
+        var styled=DressWindow(code,"Създай брояч");
+        AssertRecovery(styled!=code&&styled==DressWindow(styled,"брояч")&&DressWindow(code,"класически вид")==code,"modern styling, idempotence and classic opt-out");
         string folder=Directory.CreateDirectory(Path.Combine(root,"fixture")).FullName;
         File.WriteAllText(Path.Combine(folder,"MyApp.csproj"),SingleProject);
         var exe=Path.Combine(folder,"out","MyApp.exe");
@@ -123,7 +125,7 @@ partial class Pilot {
         AssertRecovery(!watch.Observe(issue)&&!watch.Observe(issue)&&watch.Observe(issue),"escalation at third match");
         var revised=Reflow(code)!.Fix.Code;
         AssertRecovery(Reflow(revised)==null,"no duplicate handler");
-        var fixedResult=await RunDemo(revised);
+        var fixedResult=await RunDemo(DressWindow(revised,"брояч"));
         AssertRecovery(fixedResult.Passed,"recompiled layout and counter "+fixedResult.Summary);
         AssertRecovery(File.ReadAllBytes(path).SequenceEqual(bytes)&&!File.ReadAllBytes(exe).SequenceEqual(bytes),"previous executable preserved");
     }

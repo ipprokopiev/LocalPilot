@@ -130,7 +130,7 @@ partial class Pilot {
                         if(retry){ui.versions[slot].Clear();if(ui.attempts.SelectedIndex==slot)ui.ShowAttempt();}
                     }
                     Mark("parallel"+i,"active",(retry?"Прехвърлям · ":"")+label);
-                    string job=i==0?(Terminal?"Write Program with static Main and console input/output. ":"Write Program with [STAThread] static Main, ApplicationConfiguration.Initialize(), Application.Run(new MainForm()) and MainForm : Form, wired events, Bulgarian UI and responsive WinForms layout. ")+
+                    string job=i==0?(Terminal?"Write Program with static Main and console input/output. ":"Write Program with [STAThread] static Main, ApplicationConfiguration.Initialize(), Application.Run(new MainForm()) and MainForm : Form, wired events, Bulgarian UI and responsive WinForms layout. "+(DefaultAppearance(task)?DesignBrief:""))+
                         "Call every listed method as AppLogic.Method. Do not define AppLogic. Do not duplicate its logic.":
                         "Write only one public static class AppLogic. No Main, UI or console I/O. Other methods are provided separately. Implement ONLY these signatures with exact types and order: "+string.Join("; ",slices[i-1]);
                     int chars=0;long next=0;

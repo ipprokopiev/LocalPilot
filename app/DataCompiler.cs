@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis.CSharp;
 partial class Pilot {
     // Constrained tool calls for small models. Only validated identifiers and escaped
     // display literals go into emitted C#. No model-provided SQL, paths or executable text.
+    static partial void TraceDataChoice(string caption,string request,string response);
     sealed record Operation(string Caption,string Op);
     sealed record DataSpec(string File,string Title,string[] Fields,Operation[] Actions);
     static string Literal(string value)=>SymbolDisplay.FormatLiteral(value,true);
@@ -18,29 +19,25 @@ partial class Pilot {
             throw BadChange("Провери полетата, файла и действията.");
         var main=new StringBuilder("using Microsoft.Data.Sqlite;\nusing System.Windows.Forms;\nstatic class Program {\n [STAThread] static void Main(){\n ApplicationConfiguration.Initialize();\n");
         main.AppendLine($" using var db=new Values({Literal(spec.File)});");
-        main.AppendLine($" using var window=new Form{{Text={Literal(spec.Title)},ClientSize=new System.Drawing.Size(440,{104+spec.Fields.Length*63+48*((spec.Actions.Length+2)/3)}),StartPosition=FormStartPosition.CenterScreen}};");
-        int y=16;
-        for(int i=0;i<spec.Fields.Length;i++,y+=63){
-            main.AppendLine($" window.Controls.Add(new Label{{Text={Literal(spec.Fields[i])},Left=18,Top={y},Width=400,Height=22}});");
-            main.AppendLine($" var input{i}=new TextBox{{Left=18,Top={y+23},Width=400}}; window.Controls.Add(input{i});");
-        }
-        main.AppendLine($" var output=new Label{{Text=\"-\",Left=18,Top={y+48*((spec.Actions.Length+2)/3)+10},Width=400,Height=40}}; window.Controls.Add(output);");
+        main.AppendLine($" using var window=new Workspace(db,{Literal(spec.Title)},new string[]{{{string.Join(",",spec.Fields.Select(Literal))}}});");
+        for(int i=0;i<spec.Fields.Length;i++)main.AppendLine($" var input{i}=window.Field({i});");
         string key="System.Text.Json.JsonSerializer.Serialize(new[]{"+string.Join(",",Enumerable.Range(0,spec.Fields.Length-1).Select(i=>$"input{i}.Text.Trim()"))+"})";
         for(int i=0;i<spec.Actions.Length;i++){
             var a=spec.Actions[i];
             string expression=a.Op switch{
                 "add"=>"old + value","subtract"=>"old - value","multiply"=>"old * value","divide"=>"old / value",
                 "set"=>"value","min"=>"Math.Min(old,value)","max"=>"Math.Max(old,value)","clear"=>"0","read"=>"old",_=>throw BadChange("Неизвестна операция.")};
-            main.AppendLine($" var b{i}=new Button{{Text={Literal(a.Caption)},Left={18+i%3*135},Top={y+i/3*48},Width=130,Height=40}};");
-            main.AppendLine($" window.Controls.Add(b{i}); b{i}.Click+=(_,_)=>{{try{{");
+            main.AppendLine($" var b{i}=window.ActionButton({Literal(a.Caption)},{Literal(a.Op)});");
+            main.AppendLine($" b{i}.Click+=(_,_)=>{{try{{");
             foreach(int k in Enumerable.Range(0,spec.Fields.Length-1))
-                main.AppendLine($" if(string.IsNullOrWhiteSpace(input{k}.Text))throw new FormatException();");
-            if(a.Op is not ("read" or "clear"))main.AppendLine($" if(!int.TryParse(input{spec.Fields.Length-1}.Text,out int value)||value<=0)throw new FormatException();");
-            main.AppendLine($" output.Text=db.Apply({key},old=>checked({expression}),{(a.Op=="read"?"false":"true")}).ToString();");
-            main.AppendLine(" }catch(Exception e)when(e is FormatException or ArithmeticException or SqliteException){output.Text=\"ERROR\";} };");
+                main.AppendLine($" if(string.IsNullOrWhiteSpace(input{k}.Text)){{window.Invalid(\"Липсва ключ\");input{k}.Focus();return;}}");
+            if(a.Op is not ("read" or "clear"))main.AppendLine($" if(!int.TryParse(input{spec.Fields.Length-1}.Text,out int value)||value<=0){{window.Invalid(\"Невалидно число\");return;}}");
+            main.AppendLine($" var id={key}; int next=db.Apply(id,old=>checked({expression}),{(a.Op=="read"?"false":"true")});");
+            main.AppendLine($" window.Complete(id,next,{Literal(a.Caption)});");
+            main.AppendLine(" }catch(ArithmeticException){window.Invalid(\"Извън границите\");}catch(SqliteException){window.Invalid(\"Грешка в базата\");} };");
         }
-        main.AppendLine(" Application.Run(window);\n }\n}");
-        return main+ "\n"+ValueStore;
+        main.AppendLine(" window.Start();\n }\n}");
+        return main+ "\n"+ValueStore+"\n"+WorkspaceSource;
     }
     const string ValueStore="""
     sealed class Values:IDisposable {
@@ -68,6 +65,12 @@ partial class Pilot {
             tx.Commit();
             return next;
         }
+        public IEnumerable<(string,int)> ListValues(){
+            using var cmd=connection.CreateCommand();
+            cmd.CommandText="SELECT k,v FROM entries ORDER BY k COLLATE NOCASE";
+            using var reader=cmd.ExecuteReader();
+            while(reader.Read())yield return (reader.GetString(0),reader.GetInt32(1));
+        }
         public void Dispose()=>connection.Dispose();
     }
     """;
@@ -79,6 +82,10 @@ partial class Pilot {
             var file=Regex.Match(rows[0],@"\b[\w-]+\.db\b").Value;
             var fields=Regex.Match(rows[0],@"(?i)(?:полета|fields)\s*=\s*([^;]+)").Groups[1].Value.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
             var title=Regex.Match(rows[0],@"[„""](.+?)[“""]").Groups[1].Value;
+            if(file==""&&fields.Length==0){
+                dataSpec=await PlanData(task[6..].Trim(),worker,tell,ct);
+                return RenderData(dataSpec,worker,tell,stream);
+            }
             if(rows.Length is <2 or >11||fields.Length is <2 or >6||file==""||title=="")throw BadChange("Посочи заглавие в кавички, име.db, полета=ключ,число и отделен ред за всеки бутон.");
             var actions=new List<Operation>();
             foreach(var row in rows.Skip(1)){
@@ -89,14 +96,20 @@ partial class Pilot {
                 var schema=JsonNode.Parse("""{"type":"object","properties":{"op":{"type":"string"}},"required":["op"],"additionalProperties":false}""")!;
                 schema["properties"]!["op"]!["enum"]=JsonSerializer.SerializeToNode(Algebra);
                 var raw=await TeamRequest(worker,"Choose the single operation requested on a stored integer. read shows the current value without modifying it. clear sets zero. set replaces it. Use add for increases and subtract for decreases. Return JSON.",tokens[1],ct,schema,kind:"Действие");
+                TraceDataChoice(tokens[0],tokens[1],raw);
                 var op=JsonNode.Parse(raw)!["op"]!.ToString();
                 if(!Algebra.Contains(op))throw BadChange("Невалидно действие.");
+                tell("Моделът избра · "+tokens[0]+" → "+op);
                 actions.Add(new(tokens[0],op));feeds[tokens[0]]=label+"\r\n"+op;
                 Mark("action"+actions.Count,"ok",tokens[0]+" → "+op+" · "+worker.Model);
             }
             dataSpec=new(file,title,fields,actions.ToArray());
-            var code=CompileActions(dataSpec);
-            goals=[file,..fields,..actions.Select(a=>a.Caption)];criteria=rows;
+            return RenderData(dataSpec,worker,tell,stream);
+        }
+        string RenderData(DataSpec spec,TeamNode worker,Action<string> tell,Action<string>? stream){
+            tell("LocalPilot генерира C# за интерфейса, действията и SQLite…");
+            var code=CompileActions(spec);
+            goals=[spec.File,..spec.Fields,..spec.Actions.Select(a=>a.Caption)];criteria=goals.ToArray();
             if(ui.InAuto)auditor=new TeamNode(worker.Address,Reviewer);
             stream?.Invoke(code);PairedCode=true;
             Examiner=worker;
