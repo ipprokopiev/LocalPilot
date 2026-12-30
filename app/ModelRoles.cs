@@ -132,7 +132,8 @@ partial class Pilot {
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var images=sdEnabled?ImageProfiles():null;
             var tags=(await api.GetFromJsonAsync<JsonObject>("api/tags",limit.Token))!["models"]!.AsArray();
-            var tasks=tags.Where(t=>t?["name"]!=null&&!t["name"]!.ToString().Contains("cloud",StringComparison.OrdinalIgnoreCase)).Select(t=>InspectModel(t!,limit.Token));
+            var restriction=Access();
+            var tasks=tags.Where(t=>t?["name"]!=null&&Allowed(restriction,api.BaseAddress!,t["name"]!.ToString())&&!t["name"]!.ToString().Contains("cloud",StringComparison.OrdinalIgnoreCase)).Select(t=>InspectModel(t!,limit.Token));
             var fresh=(await Task.WhenAll(tasks)).Where(p=>!p.Caps.Contains("cloud")).ToList();
             if(images!=null){var found=await images;if(sdEnabled)fresh.AddRange(found);}
             if(IsDisposed||active!=null||modelsMenu.Visible||limit.IsCancellationRequested){
@@ -155,6 +156,8 @@ partial class Pilot {
             settingsKey.Text=discovered.Count==0?"Настройки":"Настройки · "+discovered.Count;
             var names=profiles.Where(p=>p.Text).OrderByDescending(p=>p.Id.StartsWith("gemma4")).Select(p=>p.Id).ToArray();
             string previous=model.SelectedItem as string??preferred;
+            if(restriction!=null&&!names.Contains(previous))previous=AutoId;
+            if(restriction!=null&&!names.Contains(lastManual))lastManual="";
             if(previous==""&&names.Length>0)previous=names[0];
             if(previous!=AutoId)lastManual=previous;
             if(lastManual==""&&names.Length>0)lastManual=names[0];

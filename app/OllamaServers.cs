@@ -44,6 +44,7 @@ partial class Pilot {
     }
     static void LoadServer(){
         var url=ServerSettings().Active;
+        try{url=Access()?.Server??url;}catch(InvalidDataException e){Diagnostics.Error("models.config",e);}
         if(api.BaseAddress?.AbsoluteUri==url)return;
         if(api!=homeClient)api.Dispose();
         api=url==HomeOllama?homeClient:OllamaHttp(new(url));
@@ -66,6 +67,7 @@ partial class Pilot {
         if(scanning||active!=null||watchStop!=null||scheduleStop!=null)
             throw new InvalidOperationException("Изчакай текущата задача или индексиране да завърши.");
         Directory.CreateDirectory(root);
+        if(Access() is {} restriction && new Uri(restriction.Server)!=next)throw new InvalidOperationException("Смени ограничението чрез „Избор на модели“.");
         var stored=new ServerPrefs(next.AbsoluteUri,recent.Prepend(next.AbsoluteUri)
             .Where(s=>s!=HomeOllama).Distinct().Take(12).ToArray());
         LocalStore.Write(ServerFile,stored);
@@ -170,6 +172,15 @@ partial class Pilot {
                 }
             }
         }
+        var choose=Btn("Избор на модели");choose.SetBounds(26,527,209,41);d.Controls.Add(choose);
+        choose.Click+=async(_,_)=>{
+            if(committing)return;
+            try{
+                choose.Enabled=false;save.Enabled=false;
+                await ModelAccessDialog(d,OllamaAddress(field.Text),stop.Token);
+            }catch(Exception e){if(!d.IsDisposed)result.Text=Clip(e.Message,124);}
+            finally{if(!d.IsDisposed)choose.Enabled=save.Enabled=true;}
+        };
         test.Click+=async(_,_)=>await Connect(false);
         save.Click+=async(_,_)=>await Connect(true);
         return d.ShowDialog(parent)==DialogResult.OK;

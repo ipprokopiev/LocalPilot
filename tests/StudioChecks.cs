@@ -7,22 +7,28 @@ static class StudioChecks{
 }
 partial class Pilot{
     internal static void CheckStudio(){
+        var settings=TestConfigPath();
         root=Directory.CreateTempSubdirectory("LP-Studio-").FullName;
         Console.WriteLine(root);
+        File.Copy(settings,ModelFile);
+        var target=TestWorker(Access());
+        using var lan=TeamHttp(target.Address);
+        api=lan;
         using var form=new Pilot{ShowInTaskbar=false,Opacity=0};Exception? error=null;bool done=false;
         form.Shown+=async(_,_)=>{
             try{
                 form.Hide();form.detect.Stop();await form.SampleResources();
                 using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(40));
                 var ct=limit.Token;
-                string modelId=Environment.GetEnvironmentVariable("LP_STUDIO_TEST")!;
-                if(string.IsNullOrEmpty(modelId))throw new Exception("Set LP_STUDIO_TEST to a local Ollama model.");
-                routineApi.Value=homeClient;
+                string modelId=target.Model;
+                Console.WriteLine("LAN "+target.Label());
+
+                routineApi.Value=lan;await ValidateWorker(target,ct);
                 string q="/exe /studio Направи конзолна складова програма. One command per line until EOF, one response per command, no prompts. ADD sku qty adds stock; CLIENT name registers customer; SELL name sku qty invoices and reduces stock for registered client with sufficient stock. Positive integers only. Print OK on success or ERROR without changes on failure. STOCK sku prints quantity or 0. REPORT prints invoice count. Persist stock, clients and numbered invoice details in warehouse.json in working directory after changes and reload on startup. Keep code compact.";
                 Console.WriteLine(q);
                 var plan=new WorkPlan(form,modelId,q);
                 form.StartMonitor(modelId);
-                if(Environment.GetEnvironmentVariable("LP_TEST_EXAM")=="1")Console.WriteLine(await form.RunExam(new TeamNode(HomeOllama,modelId),ct));
+                if(Environment.GetEnvironmentVariable("LP_TEST_EXAM")=="1")Console.WriteLine(await form.RunExam(target,ct));
                 await plan.Begin(false,false,false,ct);
                 var output=Directory.CreateDirectory(Path.Combine(root,"output")).FullName;
                 var exe=await BuildProgram(q,modelId,output,ct,Console.WriteLine,diagnostic:Console.WriteLine,

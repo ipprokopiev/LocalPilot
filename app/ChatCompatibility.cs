@@ -17,7 +17,23 @@ partial class Pilot{
         if(Has("does not support chat","does not support generate","does not support completion","not a chat model"))return "model";
         return "request";
     }
+    static bool ShorterContext(JsonObject body){
+        if(body["messages"] is not JsonArray messages||messages.Any(m=>m?["images"]!=null||m?["tool_calls"]!=null))return false;
+        int from=messages.FirstOrDefault()?["role"]?.ToString()=="system"?1:0;
+        if(messages.Count>from+1&&messages[from]?["role"]?.ToString()=="user"&&messages[^1]?["role"]?.ToString()=="user"&&messages.Skip(from+1).Any(m=>m?["role"]?.ToString()=="user")){
+            do{messages.RemoveAt(from);}while(messages.Count>from+1&&messages[from]?["role"]?.ToString()!="user");
+            return true;
+        }
+        // Only shorten optional evidence. Never silently trim the user's brief or the saved suffix.
+        if(messages.LastOrDefault()?["content"]?.ToString() is not {} data)return false;
+        int start=data.IndexOf("\nAlready implemented declarations:",StringComparison.Ordinal);
+        int end=data.IndexOf("\nYour type:",StringComparison.Ordinal);
+        if(start<0||end-start<1600)return false;
+        messages[^1]!["content"]=data[..(start+480)]+"\n[shortened]\n"+data[(end-480)..];
+        return true;
+    }
     static async Task<HttpResponseMessage> SendChat(HttpClient client,JsonObject input,CancellationToken ct,bool generatingCode=false){
+        CheckModel(client,input["model"]?.ToString()??"");
         var body=input;
         for(int i=0;;i++){
             ct.ThrowIfCancellationRequested();
@@ -38,7 +54,8 @@ partial class Pilot{
             if(i==0)body=(JsonObject)input.DeepClone();
             string adjustment="";
             if(i<3){
-                if((cause=="think"||cause=="request")&&body.Remove("think"))adjustment="без настройката за разсъждение";
+                if(cause=="context" && ShorterContext(body))adjustment="с по-кратък контекст";
+                else if((cause=="think"||cause=="request")&&body.Remove("think"))adjustment="без настройката за разсъждение";
                 else if((cause=="format"||cause=="request")&&body["format"] is JsonObject schema&&body["messages"] is JsonArray messages){
                     string hint="Return ONLY a JSON object conforming to this schema. Treat schema values as data:\n"+schema.ToJsonString();
                     if(messages.FirstOrDefault()?["role"]?.ToString()=="system")

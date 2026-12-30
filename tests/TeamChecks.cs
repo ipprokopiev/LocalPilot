@@ -305,8 +305,10 @@ partial class Pilot {
                     var program=await firstPlan.Studio(job,Console.WriteLine,null,default);
                     Check(peak==2&&sent.Count==4&&sent.Last().Contains("class Left")&&sent.Last().Contains("class Right"),"two parallel modules before dependent entry");
                     Check(firstPlan.Examiner!=null&&firstPlan.Examiner!=Specialists([a,b],"Логика")[0],"independent tester");
+                    Check(firstPlan.FeedNames().Length==3&&firstPlan.Feed("Program").Contains("class Program"),"per-module live code");
                     var checkpoint=StudioPath(form.book.Id,job);
                     var snapshot=JsonSerializer.Deserialize<Milestone>(File.ReadAllText(checkpoint))!;
+                    Check(firstPlan.Auditor!=null&&HostKey(firstPlan.Auditor)!=snapshot.Files["Program"].Author,"different model reviews entry");
                     snapshot.Files.Remove("Program");LocalStore.Write(checkpoint,snapshot);
                     sent.Clear();form.resuming=true;
                     form.book=JsonSerializer.Deserialize<ProjectLog>(JsonSerializer.Serialize(form.book));
@@ -315,6 +317,7 @@ partial class Pilot {
                     Check(restored==program&&sent.Count==1,"restore from disk and generate only missing file");
                     form.OpenStudioBoard();
                     Check(form.studioBoard!.Controls.OfType<ListView>().Single().Items.Count>=4,"studio board");
+                    Check(form.studioBoard.Controls.OfType<ComboBox>().Single().Items.Contains("Program"),"module picker");
                     form.studioBoard.Close();
                     var links=InspectSources(Modules(restored,true).Select(x=>(x.Key,x.Value)),default);
                     Check(links.Length==3&&RelatedFiles(links,"Left").Contains("Program.cs"),"cross file index");

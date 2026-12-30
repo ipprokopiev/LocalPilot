@@ -23,6 +23,7 @@ partial class Pilot {
         public void Handoff(string next,string prefix){
             agents[AgentRole.Writer]=next;
             ui.SetStage("Продължава "+next,true);
+            if(ui.versions.Count==0)return;
             ui.attempts.Items[ui.versions.Count-1]="Program.cs · "+next;
             ui.StreamPart(prefix);
             Mark("code","active","Продължава · "+next);

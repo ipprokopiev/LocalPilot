@@ -47,23 +47,28 @@ partial class Pilot{
     }
     static async Task<string> GenerateWithHandoff(string[] writers,List<object> messages,string task,string temp,
         CancellationToken ct,Action<string> tell,Action<string>? stream,WorkPlan? work){
-        string prefix="",reason="";
+        var progress=new FunctionProgress(work?.ProgressFile??Path.Combine(temp,"functions.json"));
+        string prefix=work?.ResumePartial==true?progress.Load():"",reason="";
+        if(prefix=="")progress.Reset();
+        var original=messages;
+        int interruptions=0;
         for(int i=0;i<writers.Length;i++){
             ct.ThrowIfCancellationRequested();
             string model=writers[i];
-            if(i>0){
+            if(i>0||prefix!=""){
                 int row=prefix.Count(c=>c=='\n');
-                var status=$"AUTO · {writers[i-1]} → {model} · продължавам след ред {row}";
+                var status=i>0?$"AUTO · {writers[i-1]} → {model} · продължавам след ред {row}":$"Възстановявам {model} след ред {row}";
                 tell(status);work?.Handoff(model,prefix);
                 File.AppendAllText(Path.Combine(temp,"changes.txt"),status+"\n");
                 var context=prefix.Length<=15000?prefix:prefix[..2500]+"\n// earlier code omitted\n"+prefix[^12000..];
                 messages=[new{role="system",content="Complete an unfinished .NET 10 "+((work?.Terminal??ConsoleGoal(task))?"console":"WinForms")+" Program.cs. Output ONLY the missing C# suffix starting on the NEXT line. The prefix is immutable. No markdown, no repeated declarations, no nested copies of loops. Finish all open scopes. Prefer concise implementation."},
                     new{role="user",content=task+"\nPrevious issue: "+reason+"\nExisting code through line "+row+":\n"+context}];
             }
+            else messages=original;
             var guard=new CodeGuard();
             try{
                 if(prefix.Length>0)guard.Feed(prefix);
-                var answer=await Ask(model,messages,false,ct,part=>{guard.Feed(part);stream?.Invoke(part);},generatingCode:true);
+                var answer=await Ask(model,messages,false,ct,part=>{guard.Feed(part);progress.Add(part);stream?.Invoke(part);},generatingCode:true);
                 guard.Feed("\n");
                 var joined=JoinContinuation(prefix,answer);
                 var extra=ParseProgram(joined).GetDiagnostics().FirstOrDefault(d=>d.Id=="CS1022");
@@ -75,7 +80,16 @@ partial class Pilot{
                         joined=clean;
                     }
                 }
+                progress.Reset();
                 return joined;
+            }catch(Exception e)when(!ct.IsCancellationRequested&&interruptions<2&&
+                e is HttpRequestException{StatusCode:null} or EndOfStreamException or System.Net.Http.HttpIOException or TaskCanceledException){
+                prefix=progress.Prefix;
+                reason="Interrupted connection. Resume after the last complete method.";
+                tell("Прекъсната връзка · възстановявам генерирането от последната функция.");
+                interruptions++;
+                if(i+1==writers.Length)i--;
+                await Task.Delay(TimeSpan.FromSeconds(2*interruptions),ct);
             }catch(InvalidDataException ex)when(guard.Cut>=0||i>0){
                 Diagnostics.Loop(guard.Cut,i+1<writers.Length);
                 reason=ex.Message;
@@ -92,6 +106,7 @@ partial class Pilot{
                     string safe=Checkpoint(guard);
                     if(safe.Length>prefix.Length&&safe.StartsWith(prefix,StringComparison.Ordinal))prefix=safe;
                 }
+                progress.Reset();progress.Add(prefix);
                 File.WriteAllText(Path.Combine(temp,"Program.prefix.txt"),prefix);
                 tell(reason);
             }

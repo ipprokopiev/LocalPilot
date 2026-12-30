@@ -91,11 +91,19 @@ partial class Pilot {
     static async Task<string> Ask(string name,List<object> messages,bool tools,CancellationToken ct,Action<string>? stream=null,JsonNode? schema=null,bool repair=false,bool generatingCode=false){
         var scope=RecoveryScope.Current;
         bool images=scope!=null&&messages.Any(m=>m is JsonObject node?node.ContainsKey("images"):m is IDictionary<string,object> dict?dict.ContainsKey("images"):m.GetType().GetProperty("images")!=null);
+        int reconnect=0;
+        bool started=false;
+        Action<string>? forward=stream==null?null:chunk=>{started|=chunk.Length>0;stream(chunk);};
         string current=scope?.Next(name,images)??name;
         while(true){
             ct.ThrowIfCancellationRequested();
             if(scope!=null)current=scope.Fit(current,images);
-            try{return await AskOnce(current,messages,tools,ct,stream,schema?.DeepClone(),repair,generatingCode);}
+            try{return await AskOnce(current,messages,tools,ct,forward,schema?.DeepClone(),repair,generatingCode);}
+            catch(Exception e)when(!ct.IsCancellationRequested&&!started&&reconnect<2&&
+                e is HttpRequestException{StatusCode:null} or EndOfStreamException or System.Net.Http.HttpIOException or TaskCanceledException){
+                reconnect++;scope?.Tell($"Възстановявам връзката с Ollama · {reconnect}/2");
+                await Task.Delay(reconnect*1500,ct);
+            }
             catch(ServerFailure failure){
                 scope?.Failed(current);
                 string health="unavailable";

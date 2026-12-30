@@ -17,6 +17,7 @@ partial class Pilot
     sealed record VectorResponse(float[][] Embeddings);
     static async Task<float[][]> Embed(string id, string[] texts, CancellationToken ct)
     {
+        CheckModel(api,id);
         using var resp = await api.PostAsJsonAsync("api/embed", new { model = id, input = texts, truncate = true }, ct);
         resp.EnsureSuccessStatusCode();
         var vectors = (await resp.Content.ReadFromJsonAsync<VectorResponse>(ct))?.Embeddings;

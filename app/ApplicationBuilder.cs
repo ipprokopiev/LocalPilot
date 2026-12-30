@@ -39,7 +39,10 @@ partial class Pilot
         File.WriteAllText(Path.Combine(temp, "global.json"), """{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}""");
         File.WriteAllText(Path.Combine(temp, "NuGet.Config"), "<configuration><packageSources><clear /></packageSources></configuration>");
         bool terminal = work?.Terminal ?? ConsoleGoal(question);
-        File.WriteAllText(Path.Combine(temp, app + ".csproj"), terminal ? ConsoleProject : SingleProject);
+        var definition=terminal ? ConsoleProject : SingleProject;
+        bool database=UsesSqlite(question)||UsesSqlite(existingCode??"");
+        if(database){CopyDatabaseRuntime(temp);definition=DbProject(definition);}
+        File.WriteAllText(Path.Combine(temp, app + ".csproj"), definition);
         string errors = "", code = "";
         async Task Generate(bool fallback)
         {
@@ -48,6 +51,7 @@ partial class Pilot
             if (work?.Complex == true) prompt = "Write complete .NET 10 WinForms C# with multiple independent top-level classes in one source stream. The host separates classes into files. Use all usings first. No namespace. Use a short Program class with [STAThread] Main, ApplicationConfiguration.Initialize() and Application.Run(new MainForm()). Keep the implementation small: normally just Program and MainForm : Form, one constructor per class. Add separate classes only for substantial domain logic. Avoid redundant layers, duplicated methods, unused code, comments, empty handlers and sample data. Use simple event lambdas or methods; every handler must be wired and fully implemented. Add each control to its parent with Controls.Add or Controls.AddRange. Use a layout panel or explicit non-overlapping positions with sufficient form ClientSize. Handle empty inputs, initial state and updates. Implement every original requirement fully. Bulgarian UI, no placeholders, scripts, markdown, external packages, designer, InitializeComponent or partial classes. Return only compilable source.";
             if (terminal) prompt = "Return complete C# .NET 10 console source for Program.cs only. No markdown, GUI, external packages or shell commands. Use stdin and stdout with UTF-8. Read only requested input, handle invalid data and EOF, produce exact requested output, no pauses or extra prompts. Finish after processing. Use Bulgarian for user messages.";
             else prompt += GenerationChecks(question);
+            if(database)prompt+=DatabaseHint;
             var messages = new List<object> { new { role = "system", content = prompt }, new { role = "user", content = question + work?.Context } };
             if (fallback) { messages.Add(new { role = "assistant", content = code }); messages.Add(new { role = "user", content = "Preserve the application and return the corrected full file. Compiler errors: " + errors }); }
             code = (!fallback && work != null ? await work.WritePair(question, tell, stream, ct) : null) ?? await GenerateWithHandoff(work?.Writers ?? [name], messages, question, temp, ct, tell, stream, work);
@@ -119,7 +123,7 @@ partial class Pilot
         }
         while (true)
         {
-            if(work?.Examiner==null) work?.Draft(code, question);
+            if(work?.Examiner==null) work?.Draft(verifyingGap?acceptedSource!:code, question);
             ct.ThrowIfCancellationRequested();
             work?.Start("build"); tell(compileMessage);
             var modules = Modules(code, preferModules);
@@ -169,7 +173,7 @@ partial class Pilot
                         if (bestStage == 0 || verifyingGap && acceptedTest?.Passed == true)
                             result = new(false, "Липсва функционална проверка", "FAIL Missing coverage", "Missing previously passing test coverage", 1);
                     }
-                    if(work?.Examiner!=null)work.Mark("examiner",result==null?"unknown":result.Passed?"ok":"fail",result?.Summary??"Без потвърден тест");
+                    if(work?.Examiner!=null&&result==null)work.Mark("examiner","unknown","Без потвърден тест");
                     if (result?.Failure.StartsWith("Layout:") == true)
                     {
                         var saved = layoutBackup.Save(exe, code, result.Failure);
@@ -182,6 +186,20 @@ partial class Pilot
                     if (!terminal && session!.Visual != null) Record(await session.Visual.Review(temp, ct));
                     if (result != null)
                     {
+                        if(result.Passed&&session!.Generated){
+                            tell("Финално повторение на одобрените сценарии в чиста папка…");
+                            var replay=Directory.CreateTempSubdirectory("LocalPilot-replay-");
+                            try{
+                                var copy=Path.Combine(replay.FullName,Path.GetFileName(exe));
+                                File.Copy(exe,copy);
+                                var repeated=terminal?await session.ConsoleTest(app,copy,null,question,Clip(code,850),ct):
+                                    await Task.Run(()=>WindowTests.Run(copy,question,ct,session,app),ct);
+                                result=repeated with{Log=result.Log+"\nПовторение на готовия EXE\n"+repeated.Log};
+                            }catch(NoCoverage){
+                                result=new(false,"Повторението не е потвърдено","FAIL replay","Missing previously passing test coverage",1);
+                            }finally{try{replay.Delete(true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+                        }
+                        if(work?.Examiner!=null)work.Mark("examiner",result.Passed?"ok":"fail",result.Summary);
                         Diagnostics.Test(result);
                         if (result.Failure.StartsWith("Layout:")) work?.Mark("test", "todo", "Функционални тестове след поправката"); else work?.Mark("test", result.Passed ? "ok" : "fail", result.Summary); Record(result.Summary);
                         File.AppendAllText(Path.Combine(temp, "tests.txt"), result.Summary + "\n" + result.Log + "\n");
@@ -200,7 +218,8 @@ partial class Pilot
                 result = new(false, "Липсва предишна успешна проверка", result.Log, "Missing previously passing test coverage", 1);
                 build = (1, build.log + "\nProgram.cs(1,1): error LP200: Missing previously passing test coverage");
             }
-            work?.StudioOutcome(build.code==0&&File.Exists(exe),code);
+            if(!verifyingGap)work?.StudioOutcome(build.code==0&&File.Exists(exe),code);
+            if(verifyingGap&&acceptedSource!=null)work?.Draft(acceptedSource,question);
             bool evaluated = previous.Verify(pendingPatch, build.code == 0 && File.Exists(exe), build.log);
             if (evaluated)
             {
@@ -223,7 +242,9 @@ partial class Pilot
                         code = acceptedSource!; verifyingGap = false; work.SyncGenerated(code); work.Draft(code, question); continue;
                     }
                     if (evaluated) Score(result == null ? 3 : 0, 0, false, result?.Summary ?? "Компилирано без функционална проверка", modules);
+                    if(result?.Passed==true)Record("Запазвам проверения код преди следващата промяна.");
                     baseline = modules;
+                    work.Draft(code,question);
                     verifyingGap = false; acceptedReview = audit; acceptedSource = code; acceptedTest = result;
                     string report = work.Report(audit, modules);
                     File.WriteAllText(Path.Combine(temp, "requirements.txt"), report);
@@ -250,11 +271,14 @@ partial class Pilot
                 }
                 ct.ThrowIfCancellationRequested();
                 var dest = Directory.CreateDirectory(Path.Combine(project, app + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString()[..5])).FullName;
-                foreach (var file in Directory.GetFiles(Path.Combine(temp, "out"))) File.Copy(file, Path.Combine(dest, Path.GetFileName(file)));
+                foreach (var file in Directory.GetFiles(Path.Combine(temp, "out")))
+                    if(!database||!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(file),@"(?i)\.(?:db|sqlite3?)(?:-wal|-shm|-journal)?$"))
+                        File.Copy(file, Path.Combine(dest, Path.GetFileName(file)));
                 foreach (var file in modules.Keys.Concat(new[] { app + ".csproj", "build.log" })) File.Copy(Path.Combine(temp, file), Path.Combine(dest, file));
                 foreach (var backup in Directory.GetFiles(temp, "Program.before-*.txt")) File.Copy(backup, Path.Combine(dest, Path.GetFileName(backup)));
                 foreach (var png in Directory.GetFiles(temp, "window-*.png")) File.Copy(png, Path.Combine(dest, Path.GetFileName(png)));
                 foreach (var file in new[] { "changes.txt", "Program.original.txt", "tests.txt", "visual.txt", "requirements.txt" }) if (File.Exists(Path.Combine(temp, file))) File.Copy(Path.Combine(temp, file), Path.Combine(dest, file));
+                if(database)CopyDatabaseRuntime(dest);
                 work?.StudioOutcome(true,code,dest);
                 work?.Mark("save", "ok");
                 tell("Подготвям документация и инсталатор…");
@@ -314,6 +338,10 @@ partial class Pilot
                 work?.Draft(code, question); work?.SyncGenerated(code);
                 if (lost) feedback = "Restore previously passing tests. " + feedback;
             }
+            if(work?.AutoMode==true&&stalled>0&&stalled%3==0&&state.TeamSize>1){
+                state.LayoutStrategy();
+                tell("AUTO · няма напредък след проверка · "+state.Model);
+            }
             if (changeLayout)
             {
                 state.LayoutStrategy();
@@ -360,6 +388,13 @@ partial class Pilot
                 if (watch.Startup(startup)) Pause("Повторен неуспешен старт след поправка. " + startup.Description);
             }
             else if (actualResult != null) watch.Startup(null);
+            if(tries<limit&&result==null&&stalled==0&&preferModules&&work!=null&&
+               await IndependentFixes(code,faults,state.Candidates,question,tell,ct) is {} combined&&
+               !learning.FailedBefore(combined.Code)&&previous.Add(combined.Code)){
+                author=string.Join(", ",state.Candidates.Take(3));pendingPatch=true;state.Applied();
+                patch?.Invoke(new(tries+1,Diff:combined.Diff,Source:combined.Code));
+                code=combined.Code;Record(combined.Diff);compileMessage="Проверявам обединената поправка…";continue;
+            }
             var plan = new PatchPlan(code, faults, tries > 0 || bestStage <= 2 || state.Level > 0, state.Level);
             bool applied = false;
             while (true)

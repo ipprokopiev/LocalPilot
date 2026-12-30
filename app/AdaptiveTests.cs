@@ -177,7 +177,28 @@ partial class Pilot {
                 }
                 return details.ToString();
             }
-            var plan=await Propose<Plan>(goal,spec,schema,Validate,key,ct);
+            var scripted=Generated?goal.ReplaceLineEndings("\n").Split('\n').Where(s=>s.StartsWith("@test ")).ToArray():[];
+            Plan plan;
+            if(scripted.Length==0)plan=await Propose<Plan>(goal,spec,schema,Validate,key,ct);
+            else{
+                try{
+                    int Target(string role,string title)=>widgets.Single(w=>w.Role==role&&w.Label==title).Id;
+                    var inputs=widgets.Where(w=>w.Role=="input").ToArray();
+                    plan=new(scripted.Select(line=>{
+                        var parts=line[6..].Split("=>",StringSplitOptions.TrimEntries);
+                        if(parts.Length!=2)throw new InvalidDataException();
+                        var steps=new List<ActionStep>();
+                        foreach(var group in parts[0].Split(';',StringSplitOptions.TrimEntries)){
+                            var values=group.Split('|',StringSplitOptions.TrimEntries);
+                            if(values.Length!=inputs.Length+1)throw new InvalidDataException();
+                            for(int i=0;i<inputs.Length;i++)steps.Add(new("set",inputs[i].Id,values[i]));
+                            steps.Add(new("click",Target("button",values[^1]),""));
+                        }
+                        return new Scenario(steps.ToArray(),Target("output","-"),"equals",parts[1]);
+                    }).ToArray());
+                    if(!confirm(key,Validate(plan)))throw new NoCoverage("Сценариите не са одобрени.");
+                }catch(Exception e)when(e is InvalidDataException or InvalidOperationException){throw new NoCoverage("Провери полетата, бутоните и резултата на @test.");}
+            }
             ui[key]=(plan,widgets.ToArray());
             return plan;
         }

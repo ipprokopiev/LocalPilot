@@ -5,6 +5,7 @@ static class RecoveryChecks {
 partial class Pilot {
     sealed class FakeRunner:HttpMessageHandler {
         public List<string> Calls=[];
+        public int Parallel,Busy,Disconnected;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct){
             if(req.Method==HttpMethod.Get){
                 Calls.Add("tags");
@@ -12,6 +13,19 @@ partial class Pilot {
             }
             var parsed=JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;
             var id=parsed["model"]!.ToString();
+            if(id=="reconnect"&&Interlocked.Increment(ref Disconnected)==1)throw new HttpRequestException("offline");
+            if(id=="compact"){
+                var list=parsed["messages"]!.AsArray();
+                if(list.Count>2)return new(System.Net.HttpStatusCode.BadRequest){Content=new StringContent("context length")};
+                if(list.Count!=2||list[0]!["content"]!.ToString()!="system"||list[1]!["content"]!.ToString()!="task")throw new Exception("lost task");
+            }
+            if(id is "left" or "right"){
+                Parallel=Math.Max(Parallel,Interlocked.Increment(ref Busy));
+                await Task.Delay(150,ct);Interlocked.Decrement(ref Busy);
+                int line=id=="left"?2:5;
+                var edit=new Edit(line,"int x = bad;","int x = 1;");
+                return new(){Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{message=new{content=System.Text.Json.JsonSerializer.Serialize(new PatchReply([edit]))},done=true}))};
+            }
             if(id=="legacy"){
                 if(req.RequestUri!.AbsolutePath=="/api/chat")
                     return new(System.Net.HttpStatusCode.BadRequest){Content=new StringContent("PRIVATE_DATA model does not support chat")};
@@ -38,6 +52,22 @@ partial class Pilot {
         using var client=new HttpClient(handler){BaseAddress=api.BaseAddress};
         var original=api;api=client;
         try{
+            var config=new ModelAccess("http://192.168.10.212:11434/",["allowed"],"allowed");
+            LocalStore.Write(ModelFile,config);
+            AssertRecovery(TestWorker(Access()).Model=="allowed"&&!Allowed(Access(),api.BaseAddress!,"allowed")&&!Allowed(config,new Uri(config.Server),"other"),"persisted model list and host isolation");
+            try{await Ask("allowed",[],false,default);throw new Exception("leak");}catch(InvalidOperationException){AssertRecovery(handler.Calls.Count==0,"no local fallback");}
+            try{TestWorker(config with{Server=HomeOllama});throw new Exception("local test");}catch(InvalidOperationException){AssertRecovery(true,"loopback tests forbidden");}
+            File.Delete(ModelFile);
+            AssertRecovery(await Ask("reconnect",[],false,default)=="OK"&&handler.Disconnected==2,"reconnect once");
+            AssertRecovery(await Ask("compact",[new{role="system",content="system"},new{role="user",content="old"},new{role="assistant",content="old"},new{role="user",content="task"}],false,default)=="OK","400 retains system and current task");
+            var fn=Path.Combine(root,"progress.json");
+            var save=new FunctionProgress(fn);
+            save.Add("class A {\nvoid X(){");save.Add("}\nvoid Y(){");
+            AssertRecovery(new FunctionProgress(fn).Load()=="class A {\nvoid X(){}","resume at complete method");
+            var repaired=await IndependentFixes("class A {\nint x = bad;\n}\nclass B {\nint x = bad;\n}",[new(2,"CS0103"),new(5,"CS0103")],["left","right"],"fix",Console.WriteLine,default);
+            AssertRecovery(handler.Parallel==2&&repaired!=null&&!repaired.Code.Contains("bad"),"parallel edits merged");
+            var dependent=await IndependentFixes("class A {\nint x = bad;\n}\nclass B : A {\nint x = bad;\n}",[new(2,"CS0103"),new(5,"CS0103")],["left","right"],"fix",Console.WriteLine,default);
+            AssertRecovery(dependent==null,"dependent files stay sequential");
             var path400=await BuildProgram("/exe конзолно приложение за 17+25","legacy",root,default,Console.WriteLine,
                 allowTest:_=>true,session:new TestSession("legacy",(_,_)=>true));
             AssertRecovery(handler.Calls.Count(x=>x=="generate")==1 && File.Exists(path400) &&

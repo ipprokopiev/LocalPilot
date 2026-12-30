@@ -9,10 +9,12 @@ partial class Pilot{
         var exam=Btn("Практически изпит");exam.SetBounds(692,16,230,40);exam.BackColor=blue;exam.ForeColor=Color.White;
         var list=new ListView{View=View.Details,FullRowSelect=true,Bounds=new(22,72,900,240),HeaderStyle=ColumnHeaderStyle.Nonclickable,BorderStyle=BorderStyle.None,ForeColor=ink};
         list.Columns.Add("Етап",150);list.Columns.Add("Модул и изпълнител",720);
-        var heading=new Label{Text="Оценки по роли · успешни / общо",Bounds=new(22,320,880,34),Font=F(17,true),ForeColor=ink};
+        var heading=new Label{Text="Оценки по роли · успешни / общо",Bounds=new(22,320,456,34),Font=F(17,true),ForeColor=ink};
+        var views=new ComboBox{Bounds=new(488,318,434,34),DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Код по модули"};
+        views.Items.Add("Оценки на моделите");views.SelectedIndex=0;
         var grades=new TextBox{ReadOnly=true,Multiline=true,Bounds=new(22,359,900,190),BackColor=soft,ForeColor=ink,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical};
         var statusLine=new Label{Bounds=new(22,565,895,90),ForeColor=muted,Text="Изпитът изпраща пет кратки задачи до включените модели в /team. Формулите се проверяват от компилатора без изпълнение. Оценките включват и реални задачи. Времето и ресурсите са за целия изпит."};
-        pane.Controls.AddRange([weekly,summary,exam,list,heading,grades,statusLine]);
+        pane.Controls.AddRange([weekly,summary,exam,list,views,heading,grades,statusLine]);
         weekly.Click+=(_,_)=>{
             try{
                 Directory.CreateDirectory(root);
@@ -41,7 +43,21 @@ partial class Pilot{
                 }
                 var scores=PoolRead<Grade>(Grades).GroupBy(x=>x.Key).Select(group=>group.Key+"   "+string.Join("    ",group.GroupBy(x=>x.Role).Select(g=>g.Key+" "+g.Count(x=>x.Success)+"/"+g.Count())));
                 var text=string.Join("\r\n\r\n",scores.Concat(PoolRead<string>(Path.Combine(root,"exam-results.json")).TakeLast(8).Reverse()));
-                if(grades.Text!=text)grades.Text=text;
+                var feeds=live?.FeedNames()??[];
+                if(!feeds.SequenceEqual(views.Items.Cast<string>().Skip(1))){
+                    string? selected=views.SelectedItem as string;
+                    views.Items.Clear();views.Items.Add("Оценки на моделите");views.Items.AddRange(feeds);
+                    views.SelectedIndex=Math.Max(0,views.Items.IndexOf(selected??""));
+                }
+                bool source=views.SelectedIndex>0;
+                heading.Text=source?"Код на живо · "+views.SelectedItem:"Оценки по роли · успешни / общо";
+                if(source)text=live!.Feed(views.SelectedItem!.ToString()!).ReplaceLineEndings("\r\n");
+                if(grades.Text!=text){
+                    int pos=grades.SelectionStart;
+                    grades.Text=text;
+                    grades.SelectionStart=source&&!grades.Focused?text.Length:Math.Min(text.Length,pos);
+                    grades.ScrollToCaret();
+                }
                 exam.Enabled=probing!=null||active==null&&!benchRunning;
             }
             exam.Click+=async(_,_)=>{

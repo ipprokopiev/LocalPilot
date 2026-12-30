@@ -8,7 +8,7 @@ partial class Pilot {
         .Replace("<UseWindowsForms>true</UseWindowsForms>","");
     static bool ConsoleGoal(string goal)=>Regex.IsMatch(goal,@"(?i)\b(?:конзол(?:на|но|ен|ата|ното|ния|ни)|командния ред|команден ред|стандартен вход|стандартния вход|stdin|cli|console app\w*|command.line)\b")
         &&!Regex.IsMatch(goal,@"(?i)\b(?:без конзол\w*|не (?:е )?конзол\w*|windows forms|winforms|с графичен интерфейс)\b");
-    static bool ConsoleFolder(string? path)=>path!=null&&PilotProject(path)&&File.ReadAllText(Path.Combine(path,"MyApp.csproj")).ReplaceLineEndings().Trim()==ConsoleProject.ReplaceLineEndings().Trim();
+    static bool ConsoleFolder(string? path)=>path!=null&&PilotProject(path)&&new[]{ConsoleProject,DbProject(ConsoleProject)}.Any(x=>File.ReadAllText(Path.Combine(path,"MyApp.csproj")).ReplaceLineEndings().Trim()==x.ReplaceLineEndings().Trim());
     static string StackName(bool terminal)=>terminal?"C# · .NET 10 · конзола":"C# · .NET 10 · Windows Forms";
     static string DeliverySummary(string exe){
         var folder=Path.GetDirectoryName(exe)!;

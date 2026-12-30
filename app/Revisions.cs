@@ -13,7 +13,7 @@ partial class Pilot {
             if(!File.Exists(src)||!File.Exists(project)||Linked(src)||Linked(project)||new FileInfo(project).Length>4096)return false;
             if(Directory.GetFiles(path,"*.cs").Any(f=>!AppFile(Path.GetFileName(f))||Linked(f)||new FileInfo(f).Length>1000000)||Directory.GetFiles(path,"*.csproj").Length!=1)return false;
             var definition=File.ReadAllText(project).ReplaceLineEndings().Trim();
-            return (definition==SingleProject.ReplaceLineEndings().Trim()||definition==ConsoleProject.ReplaceLineEndings().Trim())&&
+            return new[]{SingleProject,ConsoleProject,DbProject(SingleProject),DbProject(ConsoleProject)}.Any(x=>definition==x.ReplaceLineEndings().Trim())&&
                 Directory.GetDirectories(path).All(d=>IgnoreFolders.Contains(Path.GetFileName(d))||Path.GetFileName(d).StartsWith('.'));
         }catch(Exception e)when(e is IOException or UnauthorizedAccessException or ArgumentException){return false;}
     }

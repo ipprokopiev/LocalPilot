@@ -33,7 +33,7 @@ partial class Pilot
                         modelCall?.Complete(); return buf.ToString();
                     }
                 }
-                throw new Exception("Прекъсната връзка");
+                throw new EndOfStreamException("Прекъсната връзка");
             }
             using var res = await SendChat(api,body,ct);
             await CheckOllama(res, ct);

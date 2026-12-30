@@ -125,6 +125,7 @@ partial class Pilot {
                 !long.TryParse(model["size"]?.ToString(),out var size)||size<=0||size*1.2+768*MiB>load.Budget)return;
             var ps=await http.GetFromJsonAsync<JsonObject>("api/ps",limit.Token);
             if(ps?["models"] is not JsonArray {Count:0})return;
+            CheckModel(http,n.Model);
             using var response=await http.PostAsJsonAsync("api/generate",new{model=n.Model,stream=false,keep_alive="5m"},limit.Token);
             response.EnsureSuccessStatusCode();
         }catch(Exception e)when(!ct.IsCancellationRequested){Diagnostics.Error("team.warm",e);}

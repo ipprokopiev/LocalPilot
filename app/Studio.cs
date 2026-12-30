@@ -94,6 +94,7 @@ partial class Pilot {
     sealed partial class WorkPlan {
         string? checkpoint;
         public void StudioOutcome(bool ok,string src,string? dest=null){
+            if(dataSpec!=null&&dest!=null)LocalStore.Write(Path.Combine(dest,"architecture.json"),dataSpec);
             if(studio==null)return;
             if(dest!=null){
                 var files=AppSources(dest).Select(f=>(Path.GetFileName(f),File.ReadAllText(f)));
@@ -117,6 +118,8 @@ partial class Pilot {
             string role=Terminal?"Логика":"Интерфейс";
             string platform=Terminal?"console stdin/stdout, handle EOF, no prompts":"Windows Forms with STAThread, Bulgarian controls and Application.Run";
             string goal=Regex.Replace(task,@"(?i)^/exe\s+/studio\s*","");
+            if(goal.StartsWith("/data ",StringComparison.OrdinalIgnoreCase)&&!Terminal)return await DataActions(goal,self,tell,stream,ct);
+            if(UsesSqlite(task))platform+=DatabaseHint;
             checkpoint=StudioPath(ui.book?.Id??ui.ChatKey,task);
             if(ui.resuming&&File.Exists(checkpoint)){
                 var saved=JsonSerializer.Deserialize<Milestone>(File.ReadAllText(checkpoint));
@@ -128,6 +131,7 @@ partial class Pilot {
             }
             if(studio==null){
                 var planners=Specialists(online,"Архитект");
+                if(ui.InAuto)planners=planners.Concat(Writers.Select(id=>self with{Model=id})).DistinctBy(HostKey).ToArray();
                 string feedback="";
                 for(int attempt=0;attempt<3;attempt++){
                     var n=planners[attempt%planners.Length];
@@ -136,6 +140,8 @@ partial class Pilot {
                     try{
                         var raw=await TeamRequest(n,"Plan minimal .NET 10 C# "+platform+". Describe storage and schema if needed, otherwise none. Plan only supporting classes. Program.Main is assigned separately by the scheduler. Do not list Program as a dependency. Use one or two supporting classes with short public method signatures and explicit responsibilities for loading and saving. One per file. For each give name, compact contract (exact public C# signatures, static vs instance, responsibility) and needs (only names of other classes used from earlier steps, [] for independent). No namespaces, packages or code bodies. No cycles. Respect exact I/O.",goal+feedback,ct,JsonNode.Parse(DesignSchema),kind:"Архитект");
                         var plan=WithEntry(JsonSerializer.Deserialize<Blueprint>(raw)!,platform);
+                        if(plan.units.Where(u=>u.name!="Program").All(u=>Regex.IsMatch(u.contract.Trim(),@"(?i)^(string|int|bool|double|decimal|number|text)$")))
+                            throw BadChange("Plan actual classes with behavior and public methods. Fields and values are not modules.");
                         Layers(plan);studio=new(task,plan,new());GradeNode(n,"Архитект",true,Environment.TickCount64-tick);break;
                     }catch(Exception e)when(!ct.IsCancellationRequested){
                         GradeNode(n,"Архитект",false,Environment.TickCount64-tick);tell("Коригирам плана · "+Clip(e.Message));feedback="\nPrevious plan invalid: "+Clip(e.Message,200);if(attempt==2)throw;
@@ -145,7 +151,7 @@ partial class Pilot {
             }
             var board=studio!;
             if(ui.resuming&&ui.book?.Draft is {Length:>0} draft&&board.Files.Count==board.Plan.units.Length){
-                Examiner=Specialists(online,"Тестер").OrderBy(n=>HostKey(n)==board.Files["Program"].Author).First();PairedCode=true;
+                ChooseAudit(online,board);Examiner=Specialists(online,"Тестер").OrderBy(n=>HostKey(n)==board.Files["Program"].Author).First();PairedCode=true;
                 Mark("modules","ok","Възстановена чернова с план");
                 return draft;
             }
@@ -163,9 +169,16 @@ partial class Pilot {
                     Mark(id,"active",label);tell("Пиша "+label);
                     int slot=ui.building&&!ui.IsDisposed&&ui.versions.Count>0?ui.versions.Count-1:-1;
                     if(slot>=0)ui.attempts.Items[slot]=label;
+                    var progress=new FunctionProgress(checkpoint+"."+u.name+".partial");
+                    string prefix=ui.resuming||retry?progress.Load():"";
+                    if(prefix.Length>0){
+                        if(slot>=0)ui.versions[slot].Append(prefix);
+                        feeds[u.name]=label+"\r\n"+progress.Tail;
+                    }
                     int chars=0;long nextUpdate=0;
                     void Receive(string s){
                         if(ui.IsDisposed||s.Length==0)return;
+                        progress.Add(s);
                         if(slot<0||slot==ui.versions.Count-1)stream?.Invoke(s);
                         else{
                             ui.versions[slot].Append(s);ui.received+=s.Length;ui.lastChunk=ui.buildClock.Elapsed;
@@ -174,6 +187,7 @@ partial class Pilot {
                         chars+=s.Length;
                         if(Environment.TickCount64>=nextUpdate){
                             nextUpdate=Environment.TickCount64+1500;
+                            feeds[u.name]=label+"\r\n"+progress.Tail;
                             Mark(id,"active",label+" · "+chars+" знака");
                         }
                     }
@@ -181,8 +195,10 @@ partial class Pilot {
                     for(int round=0;;round++){
                         long start=Environment.TickCount64;
                         try{
-                            var src=await TeamRequest(worker,"Output only complete .NET 10 C# code for top-level type "+u.name+". No namespace, markdown, external packages, placeholders or other assigned types. Implement its full contract. Use standard usings. Only Program defines static Main. Respect already implemented signatures and exact input/output. For persistence use System.Text.Json with public get/set properties and simple serializable records. Handle startup load and save each mutation in the storage class itself. Avoid extra layers. Use compact methods. "+platform+". Keep concise.",
-                                goal+"\nPlan:\n"+contract+"\nAlready implemented declarations:\n"+headers+"\nYour type: "+u.name+" "+u.contract+reason,ct,codeStream:Receive,kind:assignment+" · "+u.name);
+                            if(prefix.Length>0)tell("Продължавам след запазена функция · "+label);
+                            var src=await TeamRequest(worker,"Output only complete .NET 10 C# code for top-level type "+u.name+". No namespace, markdown, external packages, placeholders or other assigned types. Implement its full contract. Use standard usings. Only Program defines static Main. Respect already implemented signatures and exact input/output. Unless another format is requested use System.Text.Json for persistence. Handle startup load and save each mutation in the storage class itself. Avoid extra layers. Use compact methods. "+platform+". Keep concise."+(prefix.Length>0?" Return ONLY the remaining suffix after the saved method. Do not repeat the prefix. Close open scopes.":""),
+                                goal+"\nPlan:\n"+contract+"\nAlready implemented declarations:\n"+headers+"\nYour type: "+u.name+" "+u.contract+reason+(prefix.Length>0?"\nSaved prefix:\n"+prefix:""),ct,codeStream:Receive,kind:assignment+" · "+u.name);
+                            if(prefix.Length>0&&!src.TrimStart().StartsWith(prefix,StringComparison.Ordinal))src=prefix+"\n"+src;
                             var parts=SeparateReply(src,board.Plan,u);
                             src=parts[u.name];
                             CheckPiece(u,src,board.Plan.units.Select(x=>x.name).Concat(board.Files.Values.SelectMany(p=>SyntaxFactory.ParseCompilationUnit(p.Code).Members.OfType<BaseTypeDeclarationSyntax>().Select(t=>t.Identifier.ValueText))));
@@ -195,6 +211,8 @@ partial class Pilot {
                                 Mark("unit"+extra.name,"ok",extra.name+".cs · "+worker.Label()+" · отделен от общ отговор");
                             }
                             LocalStore.Write(checkpoint,board);
+                            feeds[u.name]=label+"\r\n"+src;
+                            progress.Reset();
                             GradeNode(worker,assignment,true,Environment.TickCount64-start);
                             Mark(id,"ok",label);return piece;
                         }catch(Exception e)when(!ct.IsCancellationRequested){
@@ -206,8 +224,17 @@ partial class Pilot {
                                 }
                             }
                             if(round>=1){Mark(id,"fail",label);throw;}
+                            var alternatives=online.Concat(TeamModels.Select(id=>self with{Model=id})).DistinctBy(HostKey).ToArray();
+                            if(ui.InAuto&&alternatives.Any(n=>HostKey(n)!=HostKey(worker))){
+                                worker=Specialists(alternatives,assignment).First(n=>HostKey(n)!=HostKey(worker));
+                                label=u.name+".cs · "+worker.Label();
+                                tell("AUTO · смяна след неуспешен модул · "+label);
+                                if(slot>=0)ui.attempts.Items[slot]=label;
+                            }
+                            prefix=e is IOException or HttpRequestException or OperationCanceledException || e.Message.Contains("Прекъснат") ? progress.Prefix : "";
+                            if(prefix=="")progress.Reset();
                             chars=0;
-                            if(slot>=0&&!ui.IsDisposed){ui.versions[slot].Clear();if(ui.attempts.SelectedIndex==slot)ui.ShowAttempt();}
+                            if(slot>=0&&!ui.IsDisposed){ui.versions[slot].Clear().Append(prefix);if(ui.attempts.SelectedIndex==slot)ui.ShowAttempt();}
                             reason="\nFix previous error: "+Clip(e.Message,250);
                         }
                     }
@@ -215,7 +242,7 @@ partial class Pilot {
                 var ranked=Specialists(online,batch.Any(u=>u.name=="Program"||Regex.IsMatch(u.contract,@"(?i)\b(Form|Control|UI|Button)\b"))?role:"Логика");
                 await ui.PoolJobs(ranked,batch.Select(u=>u.contract.Length).ToArray(),Write,ct,false);
             }
-            Examiner=Specialists(online,"Тестер").OrderBy(n=>HostKey(n)==board.Files["Program"].Author).First();
+            ChooseAudit(online,board);Examiner=Specialists(online,"Тестер").OrderBy(n=>HostKey(n)==board.Files["Program"].Author).First();
             Mark("examiner","active","Независими тестове · "+Examiner.Label());
             if(ui.building&&!ui.IsDisposed&&ui.versions.Count>0){
                 ui.versions.Add(new());ui.attempts.Items.Add("Обединен код");ui.attempts.SelectedIndex=ui.versions.Count-1;
