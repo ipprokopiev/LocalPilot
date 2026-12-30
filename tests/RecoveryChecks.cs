@@ -10,7 +10,11 @@ partial class Pilot {
                 Calls.Add("tags");
                 return new(){Content=new StringContent("""{"models":[{"name":"second"}]}""")};
             }
-            var id=JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!["model"]!.ToString();
+            var parsed=JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;
+            var id=parsed["model"]!.ToString();
+            if(id=="badformat"&&parsed["format"] is JsonObject)return new(System.Net.HttpStatusCode.BadRequest){Content=new StringContent("PRIVATE_DATA invalid schema")};
+            if(id=="badformat"&&(parsed["format"]?.ToString()!="json"||!parsed["messages"]!.ToString().Contains("required")))throw new Exception("schema lost");
+            if(id=="long")return new(System.Net.HttpStatusCode.BadRequest){Content=new StringContent("PRIVATE_DATA input exceeds the context length")};
             Calls.Add(id);
             if(id=="first")return new(System.Net.HttpStatusCode.InternalServerError){Content=new StringContent("PRIVATE_DATA CUDA out of memory")};
             return new(){Content=new StringContent("""{"message":{"content":"OK"},"done":true}""")};
@@ -25,6 +29,11 @@ partial class Pilot {
         using var client=new HttpClient(handler){BaseAddress=api.BaseAddress};
         var original=api;api=client;
         try{
+            var schema=JsonNode.Parse("""{"type":"object","required":["test"]}""");
+            AssertRecovery(await Ask("badformat",[new{role="user",content="sample"}],false,default,null,schema)=="OK","schema rejected then JSON retry");
+            try{await Ask("long",[],false,default);throw new Exception("incorrect retry");}
+            catch(ServerFailure ex){AssertRecovery(ex.StatusCode==System.Net.HttpStatusCode.BadRequest&&ex.Cause=="context"&&!ex.Message.Contains("PRIVATE_DATA"),"400 context diagnosis");}
+            handler.Calls.Clear();
             try{await Ask("first",[],false,default);throw new Exception("manual");}catch(ServerFailure e){AssertRecovery(e.Cause=="memory"&&handler.Calls.SequenceEqual(["first","tags"]),"manual health check without switching");}
             handler.Calls.Clear();
             using var scope=new RecoveryScope([new("first","a","4B",["completion"]),new("second","b","2B",["completion"])],Job.Code,_=>{}).Activate();
@@ -32,6 +41,8 @@ partial class Pilot {
             var text=await Ask("first",[],false,default,x=>output+=x,new JsonObject(),true);
             AssertRecovery(text=="OK"&&output=="OK"&&handler.Calls.SequenceEqual(["first","tags","second"]),"stream switches after 500");
             AssertRecovery(await Ask("first",[],false,default)=="OK"&&handler.Calls.Count==4,"skip failed model for task");
+            using var auto=new RecoveryScope([new("long","a","4B",["completion"]),new("second","b","2B",["completion"])],Job.Code,_=>{}).Activate();
+            AssertRecovery(await Ask("long",[],false,default)=="OK","400 AUTO replacement");
         }finally{api=original;}
         const string code="""
         using System.Windows.Forms;

@@ -98,6 +98,11 @@ partial class Pilot {
                 rows.Add(new("package","Инсталатор за Windows x64"));
             }
             Show("Разделям задачата на стъпки…");
+            if(!edit&&StudioGoal(request)){
+                goals=Requirements(Regex.Replace(request,@"(?i)^/exe\s+/studio\s*",""),[]).Take(16).ToArray();
+                criteria=goals.ToArray();
+                Mark("plan","ok","Разработка с план по модули");Start("sdk");return;
+            }
             var complaint=edit&&!test&&request.Length<110&&Regex.IsMatch(request,@"(?i)\b(няма|липсва\w*|не работи|не (?:се )?вижда\w*|забива|не стартира)\b")&&!Regex.IsMatch(request,@"(?i)\b(да няма|искам|трябва| и |без)\b");
             string clean=Regex.Replace(request,@"\s+"," ").Trim();
             var result=clean.Length==0?null:complaint?new JsonArray("Отстраняване на проблема „"+request+"“"):await Query("Split the user task into up to 16 distinct requested features or changes in logical order. Each item must be an EXACT contiguous quotation copied from the original user request in its original language, including qualifiers. No paraphrases, no translations, no additions. One item per feature.",request,

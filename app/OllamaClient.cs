@@ -17,8 +17,7 @@ partial class Pilot
             if (tools) body["format"] = JsonNode.Parse("""{"type":"object","properties":{"answer":{"type":"string"},"action":{"enum":["done","list","read","write","folder","notepad","calculator"]},"file":{"type":"string"},"content":{"type":"string"}},"required":["answer","action","file","content"]}""");
             if (stream != null)
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, "api/chat") { Content = JsonContent.Create(body) };
-                using var response = await api.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var response = await SendChat(api,body,ct);
                 await CheckOllama(response, ct);
                 using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
                 var buf = new System.Text.StringBuilder();
@@ -36,7 +35,7 @@ partial class Pilot
                 }
                 throw new Exception("Прекъсната връзка");
             }
-            using var res = await api.PostAsJsonAsync("api/chat", body, ct);
+            using var res = await SendChat(api,body,ct);
             await CheckOllama(res, ct);
             var j = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))!;
             await CountUsage(name, j);

@@ -22,7 +22,7 @@ partial class Pilot {
                 await Task.Delay(2800);form.detect.Stop();form.resourceClock.Stop();
                 form.ClearChat();form.save.Checked=true;form.SetAutonomy(Autonomy.Standard);
                 form.history.Add(new("user","PRIVATE_HISTORY"));
-                int running=0,peak=0,requests=0,warmed=0;
+                int running=0,peak=0,requests=0,warmed=0,rejections=0;
                 var work=new List<(string host,string part)>();
                 var sent=new List<string>();
                 string mode="";
@@ -48,7 +48,21 @@ partial class Pilot {
                                     string data=body["messages"]![1]!["content"]!.ToString();
                                     sent.Add(data);
                                     string answer;
-                                    if(mode=="eight"){
+                                    if(mode=="eight"&&body["think"]!=null&&body["format"]==null){
+                                        rejections++;
+                                        resp.StatusCode=400;reply=new{error="model does not support thinking"};break;
+                                    }
+                                    if(mode=="studio"){
+                                        if(system.Contains("practical exam"))answer=JsonSerializer.Serialize(new{formula="a>b?a-b:0",repair="a*b",owner="Rate.cs",client="Rate.Cost(3,5)",boundary="10",expected=1});
+                                        else if(body["format"]!=null)answer=JsonSerializer.Serialize(new Blueprint("none",[
+                                            new("Left","public static int Get()",[]),new("Right","public static int Get()",[]),new("Program","static void Main()",["Left","Right"])]));
+                                        else{
+                                            running++;peak=Math.Max(peak,running);await Task.Delay(180);running--;
+                                            answer=system.Contains("type Left.")?"public class Left { public static int Get()=>1; }":
+                                                system.Contains("type Right.")?"public class Right { public static int Get()=>2; }":
+                                                "class Program { static void Main()=>System.Console.WriteLine(Left.Get()+Right.Get()); }";
+                                        }
+                                    }else if(mode=="eight"){
                                         if(body["format"]?["properties"]?["methods"]!=null)
                                             answer=JsonSerializer.Serialize(new{methods=Enumerable.Range(1,7).Select(i=>$"int F{i}(int n)")});
                                         else if(body["format"]==null){
@@ -111,7 +125,7 @@ partial class Pilot {
                             screen.Save(Path.Combine(AppContext.BaseDirectory,"team.png"),System.Drawing.Imaging.ImageFormat.Png);
                             dialog.DialogResult=DialogResult.Cancel;continue;
                         }
-                        dialog.DialogResult=approve&&dialog.Text is "Да разпределя ли задачата?" or "Да пишат ли двата модела?" or "Да разпределя ли програмирането?" or "Да разпределя ли редакцията?"?DialogResult.OK:DialogResult.Cancel;
+                        dialog.DialogResult=approve&&dialog.Text is "Да разпределя ли задачата?" or "Да пишат ли двата модела?" or "Да разпределя ли програмирането?" or "Да разпределя ли редакцията?" or "Да включа ли екипа?"?DialogResult.OK:DialogResult.Cancel;
                     }
                 };
                 timer.Start();
@@ -257,6 +271,56 @@ partial class Pilot {
                     bitmap.Save(Path.Combine(AppContext.BaseDirectory,"pool.png"),System.Drawing.Imaging.ImageFormat.Png);
                 }
                 form.poolBoard.Close();
+                mode="studio";
+                var helper=new UnitSpec("Ledger","Add",[]);
+                const string combined="class Ledger { } record Item(int Id);";
+                CheckPiece(helper,combined,["Program"]);
+                var standalone=SeparateReply(combined+" class Program { static void Main(){} }",WithEntry(new Blueprint("none",[helper]),"console"),helper);
+                Check(standalone.Count==2&&!standalone["Ledger"].Contains("Main")&&standalone["Program"].Contains("Main"),"recover full reply from a module request");
+                CheckPiece(helper,WithoutNamespace("namespace Demo { using System; class Ledger{} }"));
+                Check(WithoutNamespace("namespace Demo; class Ledger{}").Trim()=="class Ledger{}","normalize file scoped and block namespaces");
+                Check(WithEntry(new Blueprint("json",[new("Core","save",["System.IO","data.json"])]),"console").units.First().needs.Length==0,"separate external dependency names from job graph");
+                Check(Modules(JoinModules([combined,"class Program{ static void Main(){} }"]),true).Count==3,"split auxiliary types automatically");
+                try{CheckPiece(helper,combined,["Item"]);throw new Exception("accepted duplicate ownership");}catch(InvalidDataException){Check(true,"block helper conflicts");}
+                var assigned=WithEntry(new Blueprint("none",[new("Core","int Run()",[])]),"console");
+                Check(Layers(assigned).Last().Single().name=="Program"&&assigned.units.Last().needs.SequenceEqual(new[]{"Core"}),"schedule missing entry point");
+                Check(StudioGoal("/exe /studio приложение")&&WantsExe("/exe /studio приложение")&&!StudioGoal("/exe application"),"studio chat route");
+                Check(ExamScores(new("a>b?a-b:0","a*b","Rate.cs","Rate.Cost(3,5)",10,1)).All(x=>x.Value),"practical exam five skills");
+                Check(!FormulaOk("a+b",(x,y)=>x*y)&&!FormulaOk("System.IO.File.ReadAllText(path)",(x,y)=>0),"reject bad solution and unsafe expressions");
+                Check(!(await form.RunExam(a,default)).Contains("×"),"exam through endpoint including numeric strings");
+                LocalStore.Write(PoolFile,new PoolOptions(AutoExam:true));form.nextBench=0;
+                await form.AutoBenchmark();
+                Check(PoolRead<Sample>(SampleFile).Count(s=>s.Kind=="Практически изпит")==2,"only untested models take weekly exam");
+                LocalStore.Write(PoolFile,new PoolOptions());
+                GradeNode(b,"Поправки",false,50);
+                Check(Specialists([b,a],"Поправки")[0]==a,"role selection from history");
+                try{Layers(new("none",[new("Program","call X",["X"]),new("X","call Program",["Program"])]));throw new Exception("accepted cycle");}
+                catch(InvalidDataException){Check(true,"block cyclic dependencies");}
+                using(var apiForStudio=TeamHttp(a.Address)){
+                    routineApi.Value=apiForStudio;
+                    const string job="/exe /studio конзолно приложение";
+                    form.book=new ProjectLog{Generated=true,Goal=job};
+                    sent.Clear();peak=0;
+                    var firstPlan=new WorkPlan(form,"A",job);
+                    var program=await firstPlan.Studio(job,Console.WriteLine,null,default);
+                    Check(peak==2&&sent.Count==4&&sent.Last().Contains("class Left")&&sent.Last().Contains("class Right"),"two parallel modules before dependent entry");
+                    Check(firstPlan.Examiner!=null&&firstPlan.Examiner!=Specialists([a,b],"Логика")[0],"independent tester");
+                    var checkpoint=StudioPath(form.book.Id,job);
+                    var snapshot=JsonSerializer.Deserialize<Milestone>(File.ReadAllText(checkpoint))!;
+                    snapshot.Files.Remove("Program");LocalStore.Write(checkpoint,snapshot);
+                    sent.Clear();form.resuming=true;
+                    form.book=JsonSerializer.Deserialize<ProjectLog>(JsonSerializer.Serialize(form.book));
+                    form.live=new WorkPlan(form,"A",job);
+                    var restored=await form.live.Studio(job,Console.WriteLine,null,default);
+                    Check(restored==program&&sent.Count==1,"restore from disk and generate only missing file");
+                    form.OpenStudioBoard();
+                    Check(form.studioBoard!.Controls.OfType<ListView>().Single().Items.Count>=4,"studio board");
+                    form.studioBoard.Close();
+                    var links=InspectSources(Modules(restored,true).Select(x=>(x.Key,x.Value)),default);
+                    Check(links.Length==3&&RelatedFiles(links,"Left").Contains("Program.cs"),"cross file index");
+                    Check(RootContext(restored,[new Fault(Array.FindIndex(LinesOf(restored),line=>line.Contains("class Program"))+1,"bug")]).Contains("Get"),"repair dependency context");
+                    form.resuming=false;form.book=null;form.live=null;routineApi.Value=null;
+                }
                 var extra=Enumerable.Range(0,6).Select(_=>Listen()).ToArray();
                 var servers=extra.Select((l,i)=>Serve(l,"extra"+i)).ToArray();
                 try{
@@ -271,6 +335,7 @@ partial class Pilot {
                     form.StartMonitor("A");
                     var exe=await BuildProgram(goal,"A",root,limit.Token,s=>form.SetStage(s,s.StartsWith("Пиша")),form.StreamPart,work:plan,decide:(_,_,_)=>throw new Exception("rewrite"));
                     form.EndMonitor("Готово");
+                    Check(rejections==8,"eight HTTP 400 retries before EXE");
                     Check(peak==8&&plan.PairedCode&&AppSources(Path.GetDirectoryName(exe)!).Length==8,"eight simultaneous writers, eight compiled files");
                     using var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})!;
                     await proc.WaitForExitAsync(limit.Token);

@@ -55,6 +55,9 @@ partial class Pilot {
             foreach(string text in new[]{"startup","ui.recovered","model.waiting","model.end","task.error","CS0103","repair.duplicate","shutdown"})
                 Require(report.Contains(text),text);
             Require(!report.Contains("PRIVATE_DATA")&&!report.Contains(root),"no model alias, source, paths or error message");
+            Require(!LanReports.Read().Auto&&LanReports.Read().Bind=="","LAN disabled by default");
+            Require(LanReports.Trigger("x ollama.400 cause=context")&&LanReports.Trigger("x ui.unresponsive delayMs=16000")&&!LanReports.Trigger("x model.progress"),"LAN automatic triggers");
+            try{LanReports.Parse("8.8.8.8");throw new Exception("accepted public endpoint");}catch(InvalidDataException){Require(true,"block public destination");}
             var packet=Support.Prepare(report,false);
             Require(!packet.Body.Contains("ui.unresponsive")&&!packet.WebUrl.Contains("PRIVATE_DATA"),"issue contains encrypted report only");
             var ticket=Support.Post(packet,(args,input)=>{
@@ -67,6 +70,15 @@ partial class Pilot {
             var cli=Support.Prepare(large,false);
             Require(web.Shortened&&web.WebUrl.Length<6000&&cli.Shortened&&cli.Body.Length<64000,"size limits");
             if(Support.Owner){
+                Task.Run(async()=>{
+                    using var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+                    listener.Start();using var stop=new CancellationTokenSource(15000);
+                    var accept=LanReports.Receive(listener,stop.Token,true);
+                    await LanReports.Send(System.Net.IPAddress.Loopback,((System.Net.IPEndPoint)listener.LocalEndpoint).Port,report);
+                    stop.Cancel();try{await accept;}catch(OperationCanceledException){}
+                    var text=File.ReadAllText(Directory.GetFiles(LanReports.Inbox,"*.lpdiag").Single());
+                    Require(!text.Contains("ui.unresponsive")&&Support.Open(System.Text.Json.JsonSerializer.Deserialize<string>(text)!)==report,"LAN encrypted delivery and confirmation");
+                }).GetAwaiter().GetResult();
                 Require(Support.Open(packet.Body)==report,"read exact report on owner's PC");
                 Require(Support.Open(web.Body).EndsWith("LATEST_EVENT")&&Support.Open(cli.Body).EndsWith("LATEST_EVENT"),"preserve newest entries");
                 bool rejected=false;

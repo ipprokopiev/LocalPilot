@@ -51,8 +51,7 @@ partial class Pilot {
         };
         if(format!=null)body["format"]=format;
         if(codeStream!=null){
-            using var request=new HttpRequestMessage(HttpMethod.Post,"api/chat"){Content=JsonContent.Create(body)};
-            using var reply=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,limit.Token);
+            using var reply=await SendChat(client,body,limit.Token);
             reply.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await reply.Content.ReadAsStreamAsync(limit.Token));
             var buffer=new System.Text.StringBuilder();
@@ -71,7 +70,7 @@ partial class Pilot {
             }
             throw BadChange("Прекъснат код.");
         }
-        using var response=await client.PostAsJsonAsync("api/chat",body,limit.Token);
+        using var response=await SendChat(client,body,limit.Token);
         response.EnsureSuccessStatusCode();
         var result=await response.Content.ReadFromJsonAsync<JsonObject>(limit.Token)??throw BadChange("Празен отговор.");
         measure(result);await CountUsage(server.Model,result,false);

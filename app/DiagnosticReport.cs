@@ -38,14 +38,15 @@ partial class Pilot {
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Text="LocalPilot Диагностика";
             StartPosition=FormStartPosition.CenterScreen;
-            ClientSize=new Size(810,540);MinimumSize=new Size(740,450);
+            ClientSize=new Size(810,540);MinimumSize=new Size(810,450);
             BackColor=Color.White;ForeColor=ink;Padding=new Padding(24);
             var heading=new Label{Text="Диагностика на LocalPilot",Font=F(24,true),Dock=DockStyle.Top,Height=46};
             var actions=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=60,Padding=new Padding(0,14,0,0),WrapContents=false,FlowDirection=FlowDirection.RightToLeft};
             var folder=Btn("Папка с логове");var refresh=Btn("Обнови");
             folder.Width=150;refresh.Width=100;save.Width=145;
             submit.BackColor=blue;submit.ForeColor=Color.White;submit.Width=210;
-            actions.Controls.AddRange([submit,save,refresh,folder]);
+            var lan=Btn("LAN");lan.Width=68;lan.Click+=(_,_)=>LanDialog();
+            actions.Controls.AddRange([submit,save,refresh,folder,lan]);
             submit.Click+=async(_,_)=>await SendReport(actions);
             var card=new Panel{Dock=DockStyle.Fill,BackColor=soft,Padding=new Padding(14)};
             card.Controls.Add(preview);

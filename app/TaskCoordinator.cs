@@ -162,6 +162,7 @@ partial class Pilot
             {
                 StartEntry(question, true);
                 var seed = resuming ? book?.Draft : null;
+                if(seed!=null&&StudioGoal(question)&&book!=null&&File.Exists(StudioPath(book.Id,question)))seed=null;
                 live = new(this, name, question); await live.Begin(false, false, false, ct);
                 if (seed != null) live.Mark("code", "ok", "Възстановена чернова");
                 StartMonitor(name);

@@ -83,6 +83,8 @@ partial class Pilot
             var delta = RepairBook.Delta(baseline, files);
             var message = $"Поправка {tries}/{limit} · {author} · " + RepairBook.Progress(bestStage, stage, bestCount, count) +
                 $" · файлове {delta.files} · редове ≈{delta.lines} · " + reason;
+            if(work?.Examiner!=null&&work.TeamModels.Contains(author))
+                GradeNode(new TeamNode(api.BaseAddress!.AbsoluteUri,author),"Поправки",!rollback&&(count==0||count<bestCount),0);
             Diagnostics.Outcome(stage, count, rollback, delta.files, delta.lines);
             Record(message); work?.Mark("evaluation", "ok", message);
             if (count > 0 || rollback)
@@ -117,7 +119,8 @@ partial class Pilot
         }
         while (true)
         {
-            work?.Draft(code, question); ct.ThrowIfCancellationRequested();
+            if(work?.Examiner==null) work?.Draft(code, question);
+            ct.ThrowIfCancellationRequested();
             work?.Start("build"); tell(compileMessage);
             var modules = Modules(code, preferModules);
             if (!pendingPatch && !verifyingGap) baseline = modules;
@@ -154,9 +157,10 @@ partial class Pilot
             if (build.code == 0 && File.Exists(exe) && allowTest != null)
             {
                 work?.Mark("build", "ok"); work?.Start("test"); testing ??= allowTest(code);
-                if (testing == false) { work?.Mark("test", "skip", "Тестовете са пропуснати"); if (!terminal) work?.Mark("visual", "skip", "Без снимка и визуален тест"); }
+                if (testing == false) { if(work?.Examiner!=null)work.Mark("examiner","skip","Без изпълнение на тестовете"); work?.Mark("test", "skip", "Тестовете са пропуснати"); if (!terminal) work?.Mark("visual", "skip", "Без снимка и визуален тест"); }
                 if (testing == true)
                 {
+                    session!.Examiner=work?.Examiner;
                     if (!terminal) session!.Visual?.Begin(); tell("Тествам · " + (terminal ? "конзолен вход и изход" : StageName(TestKind(question))) + "…");
                     try { result = terminal ? await session!.ConsoleTest(app, exe, null, question, Clip(code, 850), ct) : await Task.Run(() => WindowTests.Run(exe, question, ct, session!, app), ct); }
                     catch (NoCoverage e)
@@ -165,6 +169,7 @@ partial class Pilot
                         if (bestStage == 0 || verifyingGap && acceptedTest?.Passed == true)
                             result = new(false, "Липсва функционална проверка", "FAIL Missing coverage", "Missing previously passing test coverage", 1);
                     }
+                    if(work?.Examiner!=null)work.Mark("examiner",result==null?"unknown":result.Passed?"ok":"fail",result?.Summary??"Без потвърден тест");
                     if (result?.Failure.StartsWith("Layout:") == true)
                     {
                         var saved = layoutBackup.Save(exe, code, result.Failure);
@@ -195,6 +200,7 @@ partial class Pilot
                 result = new(false, "Липсва предишна успешна проверка", result.Log, "Missing previously passing test coverage", 1);
                 build = (1, build.log + "\nProgram.cs(1,1): error LP200: Missing previously passing test coverage");
             }
+            work?.StudioOutcome(build.code==0&&File.Exists(exe),code);
             bool evaluated = previous.Verify(pendingPatch, build.code == 0 && File.Exists(exe), build.log);
             if (evaluated)
             {
@@ -249,6 +255,7 @@ partial class Pilot
                 foreach (var backup in Directory.GetFiles(temp, "Program.before-*.txt")) File.Copy(backup, Path.Combine(dest, Path.GetFileName(backup)));
                 foreach (var png in Directory.GetFiles(temp, "window-*.png")) File.Copy(png, Path.Combine(dest, Path.GetFileName(png)));
                 foreach (var file in new[] { "changes.txt", "Program.original.txt", "tests.txt", "visual.txt", "requirements.txt" }) if (File.Exists(Path.Combine(temp, file))) File.Copy(Path.Combine(temp, file), Path.Combine(dest, file));
+                work?.StudioOutcome(true,code,dest);
                 work?.Mark("save", "ok");
                 tell("Подготвям документация и инсталатор…");
                 try { await Package(dest, question, terminal, modules.Keys.ToArray(), result, work, ct); }
@@ -383,7 +390,7 @@ partial class Pilot
                 var reviewer = state.Model;
                 string reference = stalled > 0 && faults.Length > 0 ? await references.Find(faults[0].Detail, result, msg => { tell(msg); Record(msg); }, ct) : "";
                 if (work != null && reference != "") reference = await work.Research(reference, ct);
-                string history = learning.Hint + reference + previous.Context;
+                string history = learning.Hint + reference + previous.Context + RootContext(code,faults);
                 var target = (result != null || state.Level == 2 || faults.Length >= 3 || code.Contains("Controls.Clear(")) ? TargetMethod(code, faults, result) : null;
                 int methodLine = target == null ? 0 : target.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 string issueKey = result?.Startup?.Reason.ToString() ?? faults.FirstOrDefault()?.Detail.Split(':')[0] ?? "unknown";

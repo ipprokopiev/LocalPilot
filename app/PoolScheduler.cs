@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 partial class Pilot {
-    sealed record PoolOptions(bool Sensors=false,bool Warm=false,bool AutoTest=false);
+    sealed record PoolOptions(bool Sensors=false,bool Warm=false,bool AutoTest=false,bool AutoExam=false);
     sealed record Sample(string Key,string Kind,long Ms,long Tokens,bool Ok,DateTimeOffset At);
     sealed record BatchStat(int Parts,int Hosts,long Wall,long Work,int Transfers);
     static string PoolFile=>Path.Combine(root,"pool-options.json");
@@ -78,15 +78,26 @@ partial class Pilot {
     async Task AutoBenchmark(){
         if(benchRunning||active!=null||Observing||Environment.TickCount64<nextBench)return;
         nextBench=Environment.TickCount64+300000;
-        if(!PoolPrefs().AutoTest)return;
+        var options=PoolPrefs();
+        if(!options.AutoTest&&!options.AutoExam)return;
         benchRunning=true;
         try{
             var samples=PoolRead<Sample>(SampleFile);
-            var pending=ReadNodes().Where(n=>n.Enabled&&!samples.Any(s=>s.Key==HostKey(n)&&s.Kind=="Тест"&&DateTimeOffset.UtcNow-s.At<TimeSpan.FromDays(1))).ToArray();
+            var pending=ReadNodes().Where(n=>options.AutoTest&&n.Enabled&&!samples.Any(s=>s.Key==HostKey(n)&&s.Kind=="Тест"&&DateTimeOffset.UtcNow-s.At<TimeSpan.FromDays(1))).ToArray();
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(2));
             void Cancel(object? sender,FormClosedEventArgs args)=>timeout.Cancel();
             FormClosed+=Cancel;
-            try{await Task.WhenAll(pending.Select(n=>ProbeSpeed(n,timeout.Token)));}
+            try{
+                await Task.WhenAll(pending.Select(n=>ProbeSpeed(n,timeout.Token)));
+                if(options.AutoExam&&active==null&&!Observing&&!capacity.Pressure){
+                    timeout.CancelAfter(TimeSpan.FromMinutes(6));
+                    var todo=ReadNodes().Where(n=>n.Enabled&&!samples.Any(s=>s.Key==HostKey(n)&&s.Kind=="Практически изпит"&&DateTimeOffset.UtcNow-s.At<TimeSpan.FromDays(7))).ToArray();
+                    if(todo.Length>0){
+                        await RefreshPool(todo,timeout.Token);
+                        await Task.WhenAll(todo.Select(n=>RunExam(n,timeout.Token)));
+                    }
+                }
+            }
             finally{FormClosed-=Cancel;}
         }catch(Exception e){Diagnostics.Error("team.benchmark",e);}
         finally{benchRunning=false;}

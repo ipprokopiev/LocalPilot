@@ -38,7 +38,7 @@ partial class Pilot {
             pulse.Start();
             AppDomain.CurrentDomain.UnhandledException+=Crash;
             TaskScheduler.UnobservedTaskException+=Unobserved;
-            writer.Start();
+            LanReports.Start();writer.Start();
             Event("startup");Ram();
         }
         static void Crash(object sender,UnhandledExceptionEventArgs args){
@@ -152,6 +152,7 @@ partial class Pilot {
             }
             if(Linked(file)||Linked(Folder))throw new IOException();
             File.AppendAllText(file,line+"\r\n");
+            LanReports.Observe(line);
             length+=Encoding.UTF8.GetByteCount(line)+2;
         }
         void WriteLoop(){
@@ -169,7 +170,7 @@ partial class Pilot {
             if(Thread.CurrentThread!=writer)writer.Join(1500);
         }
         public void Dispose(){
-            pulse.Dispose();
+            LanReports.Stop();pulse.Dispose();
             AppDomain.CurrentDomain.UnhandledException-=Crash;
             TaskScheduler.UnobservedTaskException-=Unobserved;
             Event("shutdown");current=null;

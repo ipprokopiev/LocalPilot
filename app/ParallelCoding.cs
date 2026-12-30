@@ -73,6 +73,7 @@ partial class Pilot {
     sealed partial class WorkPlan {
         public bool PairedCode{get;private set;}
         public async Task<string?> WritePair(string task,Action<string> tell,Action<string>? stream,CancellationToken ct){
+            if(StudioGoal(task)&&!ui.Observing)return await Studio(task,tell,stream,ct);
             if(currentSkill.Value!=null||task.Length>10000||!ui.InAuto||ui.Observing)return null;
             var pool=ui.AutoPool();
             var main=pool.FirstOrDefault(n=>OllamaAddress(n.Address)==api.BaseAddress);

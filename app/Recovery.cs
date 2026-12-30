@@ -58,7 +58,14 @@ partial class Pilot {
                 foreach(var p in choices.Where(p=>p.Digest==digest))failed.Add(p.Id);
         }
     }
-    sealed class ServerFailure(string cause):HttpRequestException("Ollama HTTP 500 • "+cause,null,HttpStatusCode.InternalServerError){
+    sealed class ServerFailure(string cause,HttpStatusCode status=HttpStatusCode.InternalServerError):HttpRequestException(
+        status==HttpStatusCode.BadRequest?"Ollama HTTP 400 · "+(cause switch{
+            "context"=>"Контекстът е твърде малък. Увеличи контекста в Ollama или избери модел с по-голям контекст.",
+            "image"=>"Моделът отказа изображението. Избери модел със зрение.",
+            "format"=>"Сървърът отказа формата на отговора. Избери друг модел или обнови Ollama.",
+            "model"=>"Избери модел за чат и програмиране.",
+            _=>"Сървърът отказа заявката. Провери модела и версията на Ollama."
+        }):"Ollama HTTP 500 • "+cause,null,status){
         public string Cause=>cause;
     }
     static async Task CheckOllama(HttpResponseMessage response,CancellationToken ct){
@@ -105,9 +112,9 @@ partial class Pilot {
                 }catch(Exception e)when(e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or IOException or InvalidOperationException){
                     ct.ThrowIfCancellationRequested();
                 }
-                Diagnostics.Server(failure.Cause,health,next!=null);
+                if(failure.StatusCode==HttpStatusCode.InternalServerError)Diagnostics.Server(failure.Cause,health,next!=null);
                 if(next==null)throw;
-                scope!.Tell($"Ollama 500 ({failure.Cause}) · {current} → {next}");
+                scope!.Tell($"Ollama {(int)failure.StatusCode!} ({failure.Cause}) · {current} → {next}");
                 current=next;
             }
         }

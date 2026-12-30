@@ -73,12 +73,14 @@ partial class Pilot {
         var terms=Regex.Matches(task+" "+hints,@"[\p{L}\d_]{2,}").Select(m=>m.Value)
             .Where(s=>!Regex.IsMatch(s,@"(?i)^(да|за|на|от|или|като|във|при|the|and|to|in|cs|js|ts)$")).Distinct(StringComparer.OrdinalIgnoreCase).Take(32).ToArray();
         int Score(string s)=>terms.Sum(t=>s.Contains(t,StringComparison.OrdinalIgnoreCase)?Math.Min(10,t.Length):0);
+        var links=InspectSources(files.Select(f=>(f.Relative,f.Text)),ct);
+        var related=RelatedFiles(links,task+"\n"+hints).Split('\n').ToHashSet();
         var ranked=new List<(SourceFile file,int rank,int[] positions)>();
         foreach(var f in files){
             ct.ThrowIfCancellationRequested();
             var scores=f.Lines.Select((line,i)=>(i,score:line.Length<=800?Score(line):0)).Where(x=>x.score>0).OrderByDescending(x=>x.score).Take(12).ToArray();
             int score=(task.Contains(Path.GetFileName(f.Relative),StringComparison.OrdinalIgnoreCase)?1000:0)+
-                (hints.Contains(f.Relative,StringComparison.OrdinalIgnoreCase)?100:0)+Score(f.Relative)*2+scores.FirstOrDefault().score;
+                (related.Contains(f.Relative)?45:0)+(hints.Contains(f.Relative,StringComparison.OrdinalIgnoreCase)?100:0)+Score(f.Relative)*2+scores.FirstOrDefault().score;
             ranked.Add((f,score,scores.Select(x=>x.i).ToArray()));
         }
         var chosen=ranked.OrderByDescending(x=>x.rank).ThenBy(x=>x.file.Relative).Take(12).ToArray();

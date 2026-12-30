@@ -42,6 +42,8 @@ partial class Pilot {
         var address=new TextBox{PlaceholderText="IP на управляващия компютър",Text=meterClient,Font=F(16),Bounds=new(24,517,344,35)};
         form.Controls.Add(address);
         var toggle=KeyAt("",382,509,200);
+        var studio=KeyAt("Екип и оценки",742,509,250);
+        studio.Click+=(_,_)=>OpenStudioBoard();
         var note=LabelAt("",24,573,965,65);
         void MeterState(){
             toggle.Text=meterLife==null?"Включи агента":"Спри агента";address.Enabled=meterLife==null;
@@ -77,7 +79,7 @@ partial class Pilot {
                         var score=history.LastOrDefault(x=>x.Kind=="Тест");
                         var row=new ListViewItem(new[]{n.Label(),poolBusy.GetValueOrDefault(key,results.GetValueOrDefault(key,"В готовност")),
                             speed>0?speed.ToString("0.0"):"—",history.Count(s=>s.Ok)+"/"+history.Length,Percent(l?.Cpu),
-                            MemoryText(l?.Free),Percent(l?.Primary?.Busy),MemoryText(l?.Primary?.Used==null?null:l.Primary.Free),score==null?"—":score.Ok?"✓":"×"});
+                            MemoryText(l?.Total>0?l.Free:null),Percent(l?.Primary?.Busy),MemoryText(l?.Primary is {Total:>0,Used:not null} gpu?gpu.Free:null),score==null?"—":score.Ok?"✓":"×"});
                         row.ToolTipText=n.Label()+" · "+row.SubItems[1].Text;
                         if(list.Items.Count%2==0)row.BackColor=soft;
                         list.Items.Add(row);
@@ -89,7 +91,7 @@ partial class Pilot {
             finally{updating=false;}
         }
         void Store(object? sender,EventArgs args){
-            try{Directory.CreateDirectory(root);LocalStore.Write(PoolFile,new PoolOptions(sensors.Checked,warm.Checked,autoTest.Checked));}
+            try{Directory.CreateDirectory(root);LocalStore.Write(PoolFile,new PoolOptions(sensors.Checked,warm.Checked,autoTest.Checked,PoolPrefs().AutoExam));}
             catch(Exception e){note.Text=e.Message;}
         }
         sensors.Click+=Store;warm.Click+=Store;
