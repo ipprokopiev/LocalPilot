@@ -107,12 +107,13 @@ partial class Pilot
         assignedName = name; SyncPicker();
         CloseTests(); hiddenTests = false;
         using var taskUsage = new UsageScope(this);
-        using var recovery = new RecoveryScope(InAuto ? profiles.ToArray() : [], job, msg =>
+        using var recovery = new RecoveryScope(InAuto ? RegularModels.ToArray() : [], job, msg =>
         {
             if (!IsDisposed) BeginInvoke((Action)(() => { if (!IsDisposed) { status.Text = msg; Journal(msg); } }));
         }, () => capacity).Activate();
         Diagnostics.Begin(job);
         var submittedPhoto = search == null ? photo : null; if (submittedPhoto != null) ClearAttachment(); if (monitorPane.Visible) ToggleView(false); var question = search ?? input.Text.Trim(); if (search == null) input.Clear(); Say(search == null ? "ТИ" : "ТЪРСЕНЕ В " + engine.Name.ToUpperInvariant(), question, search == null ? submittedPhoto : null); if (sources != null) Say("ИЗТОЧНИЦИ • ОТКЪСИ", sources);
+        if(job==Job.Code||WantsExe(question)||editing||newScript!=null)StartTrace(question);
         if (decision != "") Say("LocalPilot", decision);
         active = new(); UpdateResume(); active.CancelAfter(TimeSpan.FromMinutes(WantsExe(question) ? 45 : 10)); var ct = active.Token;
         using var timer = new System.Windows.Forms.Timer { Interval = 500 }; var elapsed = Stopwatch.StartNew(); bool started = false;

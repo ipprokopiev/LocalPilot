@@ -91,7 +91,7 @@ partial class Pilot {
                 Mark("pair","active","Съгласувам методите на AppLogic");
                 var schema=JsonNode.Parse("""{"type":"object","properties":{"methods":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string"}}},"required":["methods"]}""");
                 Task<string> Design(TeamNode planner)=>TeamRequest(planner,
-                    "Design a minimal C# API separating domain logic from input and display. Return methods as plain signatures such as int Add(int a, int b). No modifiers, bodies, attributes, generics, comments or semicolons. Use built-in C# types only. Include only operations required by the task, no UI or entry point.",task,ct,schema);
+                    "Design a minimal C# API separating domain logic from input and display. Return methods as plain signatures such as int Add(int a, int b). No modifiers, bodies, attributes, generics, comments or semicolons. Use built-in C# types only. Include only operations required by the task, no UI or entry point.",WriterInput(task),ct,schema);
                 var design=Design(main);
                 string[] methods;
                 try{
@@ -105,7 +105,7 @@ partial class Pilot {
                     methods=InterfaceMethods(await Design(main));
                 }
                 var apiText=string.Join("\n",methods.Select(m=>"public static "+m+";"));
-                var data=task+"\n\nRequired AppLogic methods:\n"+apiText;
+                var data=WriterInput(task)+"\n\nRequired AppLogic methods:\n"+apiText;
                 Mark("pair","ok","Общи методи · "+methods.Length);
                 int groups=Math.Min(methods.Length,online.Length-1);
                 var slices=Enumerable.Range(0,groups).Select(i=>methods.Where((_,j)=>j%groups==i).ToArray()).ToArray();

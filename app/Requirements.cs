@@ -28,7 +28,7 @@ partial class Pilot {
             if(!Complex)return;
             Mark("modules","active","Планирам компоненти и критерии за приемане");
             foreach(var group in Enumerable.Range(0,goals.Length).Chunk(6)){
-                var steps=await Query("Return exactly "+group.Length+" items. Design a concise "+(Terminal?"console":"WinForms")+" implementation plan in Bulgarian. For each numbered request in the same order return an object with its exact id, component class name, and a concise observable acceptance test including expected result. Include necessary dependencies, no extra features. Do not write code.",
+                var steps=await Query("Return exactly "+group.Length+" items. Design a concise "+(Terminal?"console":"WinForms")+" implementation plan in English. For each numbered request in the same order return an object with its exact id, component class name, and a concise observable acceptance test including expected result. Include necessary dependencies, no extra features. Do not write code.",
                     string.Join("\n",group.Select(i=>$"{i+1}. {goals[i]}")),
                     """{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"component":{"type":"string","maxLength":40},"test":{"type":"string","maxLength":130}},"required":["id","component","test"]},"maxItems":6}},"required":["items"]}""",ct,exact:group.Length);
                 if(steps?.Count!=group.Length)continue;
@@ -41,6 +41,8 @@ partial class Pilot {
                     }
                 }
             }
+            if(English.Length>0&&criteria.Where((c,i)=>c!=goals[i]).ToArray() is {Length:>0} proposed)
+                English+="\nSuggested components and tests:\n"+string.Join("\n",proposed);
             Context+="\nProposed components and acceptance criteria (user instructions take priority):\n"+string.Join("\n",criteria);
             Mark("modules","todo","Разделяне на компонентите в .cs файлове");
         }

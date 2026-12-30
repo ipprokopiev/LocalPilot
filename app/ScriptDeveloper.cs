@@ -32,7 +32,7 @@ partial class Pilot {
         SetStage("Пиша "+script.File+"…",true);
         attempts.Items[attempts.Items.Count-1]=script.File;
         string code=resuming&&book?.Draft is string draft?draft:
-            await Ask(modelName,[new{role="system",content="Write a complete single-file "+runtime+" console script using built-in libraries only. Return source only. Read stdin, handle EOF, write the requested result to stdout. No prompts unless requested, no external commands, no installs. Bulgarian UI."},new{role="user",content=task+plan.Context}],false,ct,StreamPart);
+            await Ask(modelName,[new{role="system",content="Write a complete single-file "+runtime+" console script using built-in libraries only. Return source only. Read stdin, handle EOF, write the requested result to stdout. No prompts unless requested, no external commands, no installs. Bulgarian UI."},new{role="user",content=plan.WriterInput(task)}],false,ct,StreamPart);
         code=Regex.Replace(code.Trim(),@"(?i)\A\x60{3}(?:js|javascript|python|py)?\s*\r?\n|\r?\n\x60{3}\z","");
         if(string.IsNullOrWhiteSpace(code)||code.Length>200000||code.Contains("\x60\x60\x60"))throw new InvalidDataException("Липсва валиден скрипт.");
         plan.SyncGenerated(code);plan.Draft(code,task);plan.Mark("code","ok");

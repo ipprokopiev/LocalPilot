@@ -119,6 +119,7 @@ partial class Pilot {
             string platform=Terminal?"console stdin/stdout, handle EOF, no prompts":"Windows Forms with STAThread, Bulgarian controls and Application.Run";
             string goal=Regex.Replace(task,@"(?i)^/exe\s+/studio\s*","");
             if(goal.StartsWith("/data ",StringComparison.OrdinalIgnoreCase)&&!Terminal)return await DataActions(goal,self,tell,stream,ct);
+            goal=WriterInput(goal);
             if(!Terminal&&DefaultAppearance(task))platform+=DesignBrief;
             if(UsesSqlite(task))platform+=DatabaseHint;
             checkpoint=StudioPath(ui.book?.Id??ui.ChatKey,task);

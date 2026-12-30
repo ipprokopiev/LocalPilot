@@ -38,6 +38,7 @@ partial class Pilot{
         for(int i=0;;i++){
             ct.ThrowIfCancellationRequested();
             using var request=new HttpRequestMessage(HttpMethod.Post,"api/chat"){Content=JsonContent.Create(body)};
+            jobTrace.Value?.Request(body);
             var response=await client.SendAsync(request,body["stream"]?.GetValue<bool>()==true?HttpCompletionOption.ResponseHeadersRead:HttpCompletionOption.ResponseContentRead,ct);
             if(response.StatusCode!=HttpStatusCode.BadRequest)return response;
             string detail="";

@@ -116,7 +116,8 @@ partial class Pilot
         watchCode.Click += (_, _) => ToggleView(!monitorPane.Visible);
         var controls = new QuietPanel { Dock = DockStyle.Top, Height = 46 };
         metrics.ForeColor = Color.FromArgb(65, 84, 124); phaseLabel.Font = F(19, true);
-        controls.Controls.AddRange([attempts, followCode]); followCode.Left = 192;
+        var requests=Btn("Заявки");requests.SetBounds(336,1,112,36);requests.Click+=(_,_)=>ShowRequests();
+        controls.Controls.AddRange([attempts, followCode,requests]); followCode.Left = 192;
         var surface = new Surface { Dock = DockStyle.Fill, Tint = liveEditor.BackColor, BackColor = Color.White, Padding = new(16, 14, 10, 14) };
         surface.Controls.Add(liveEditor);
         var activity = new Label { Dock = DockStyle.Bottom, Text = "Действия по задачата", ForeColor = ink, Font = F(15, true), Height = 36, TextAlign = ContentAlignment.MiddleLeft };
@@ -144,6 +145,7 @@ partial class Pilot
     void ShowAttempt() => PaintCode(true);
     void Journal(string text)
     {
+        jobTrace.Value?.Line(text);
         eventsBox.AppendText(Stamp() + "   " + text + "\n"); eventsBox.Select(eventsBox.TextLength, 0); eventsBox.ScrollToCaret();
     }
     void ResetMonitor()

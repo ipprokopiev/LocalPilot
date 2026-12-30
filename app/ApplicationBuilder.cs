@@ -53,7 +53,7 @@ partial class Pilot
             else prompt += GenerationChecks(question);
             if(!terminal&&DefaultAppearance(question))prompt+=DesignBrief;
             if(database)prompt+=DatabaseHint;
-            var messages = new List<object> { new { role = "system", content = prompt }, new { role = "user", content = question + work?.Context } };
+            var messages = new List<object> { new { role = "system", content = prompt }, new { role = "user", content = work?.WriterInput(question)??question } };
             if (fallback) { messages.Add(new { role = "assistant", content = code }); messages.Add(new { role = "user", content = "Preserve the application and return the corrected full file. Compiler errors: " + errors }); }
             code = (!fallback && work != null ? await work.WritePair(question, tell, stream, ct) : null) ?? await GenerateWithHandoff(work?.Writers ?? [name], messages, question, temp, ct, tell, stream, work);
             if(!terminal&&work?.Data==null)code=DressWindow(code,question);
@@ -399,6 +399,8 @@ partial class Pilot
                 code=combined.Code;Record(combined.Diff);compileMessage="Проверявам обединената поправка…";continue;
             }
             var plan = new PatchPlan(code, faults, tries > 0 || bestStage <= 2 || state.Level > 0, state.Level);
+            var missingFields=result==null&&syntax==0?MissingFields.Find(code,faults):null;
+            var fieldReviewers=new HashSet<string>();
             bool applied = false;
             while (true)
             {
@@ -429,12 +431,13 @@ partial class Pilot
                 string reference = stalled > 0 && faults.Length > 0 ? await references.Find(faults[0].Detail, result, msg => { tell(msg); Record(msg); }, ct) : "";
                 if (work != null && reference != "") reference = await work.Research(reference, ct);
                 string history = learning.Hint + reference + previous.Context + RootContext(code,faults);
-                var target = (result != null || state.Level == 2 || faults.Length >= 3 || code.Contains("Controls.Clear(")) ? TargetMethod(code, faults, result) : null;
+                var target = (result != null || state.Level == 2 || faults.Length >= 3 || faults.Any(f=>f.Detail.StartsWith("CS0103:")&&f.Detail.Contains("InitializeComponent")) || code.Contains("Controls.Clear(")) ? TargetMethod(code, faults, result) : null;
                 int methodLine = target == null ? 0 : target.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 string issueKey = result?.Startup?.Reason.ToString() ?? faults.FirstOrDefault()?.Detail.Split(':')[0] ?? "unknown";
-                bool scoped = target?.Body is { CloseBraceToken.IsMissing: false } body && body.Span.Length < 14000 &&
+                bool declare=missingFields!=null&&fieldReviewers.Add(reviewer);
+                bool scoped = !declare&&target?.Body is { CloseBraceToken.IsMissing: false } body && body.Span.Length < 14000 &&
                     (result?.Startup == null || state.Level >= 2) && watch.NewMethod(reviewer, methodLine, issueKey);
-                if (!scoped && state.Level == 2 && faults.Length > 0 && (analyzed != code || analysisModel != reviewer))
+                if (!declare && !scoped && state.Level == 2 && faults.Length > 0 && (analyzed != code || analysisModel != reviewer))
                 {
                     Record("Без напредък · анализ на цялата функция · " + reviewer);
                     Diagnostics.RepairMode(faults[0].Line, false, state.TeamSize, true);
@@ -449,10 +452,18 @@ partial class Pilot
                 {
                     Fix fix;
                     Diagnostics.RepairMode(scoped ? methodLine : faults.FirstOrDefault()?.Line ?? 0, scoped, state.TeamSize);
-                    if (scoped)
+                    if(declare){
+                        var fields=missingFields!;
+                        tell(reviewer+" · търся липсващи полета в "+fields.Owner.Identifier.Text+" · "+string.Join(", ",fields.Names));
+                        var prompt="Fix C# CS0103 in a single-file .NET 10 application. Return ONLY the missing private instance field declarations as JSON strings keyed by exact identifier. Each value is one complete C# field with an initializer and semicolon. Infer types from usage. Use fully qualified types. No methods, statements, comments, or changes to existing lines. Return an empty string for uncertain fields.";
+                        if(fields.IsForm)prompt="Identify missing Windows Forms control types from their names and use. Return only each control type name. Use an empty string for arrays, collections, methods, non-controls and uncertain types. No code.";
+                        lastProposal=await Ask(reviewer,[new{role="system",content=prompt},new{role="user",content="Class: "+fields.Owner.Identifier.Text+"\nMissing: "+string.Join(", ",fields.Names)+"\nUses:\n"+fields.Context}],false,ct,part=>patch?.Invoke(new(n,Delta:part)),fields.Schema(),true);
+                        fix=fields.Apply(code,lastProposal);
+                    }
+                    else if (scoped)
                     {
                         tell(reviewer + " · поправям само засегнатия метод · " + (target!.GetLocation().GetLineSpan().StartLinePosition.Line + 1));
-                        fix = await RepairBody(reviewer, code, target, question, Clip(errors, 420) + "\n" + Clip(history, 1200) + RuntimeDetails(result) + "\n" + feedback, ct, part => patch?.Invoke(new(n, Delta: part)));
+                        fix = await RepairBody(reviewer, code, target, work?.Instructions is { Length: >0 } englishGoal ? englishGoal : question, Clip(errors, 420) + "\n" + Clip(history, 1200) + RuntimeDetails(result) + "\n" + feedback, ct, part => patch?.Invoke(new(n, Delta: part)));
                         lastProposal = fix.Diff;
                     }
                     else
@@ -485,7 +496,6 @@ partial class Pilot
                     patch?.Invoke(new(n, Diff: plan.Preview + "\n" + reason));
                     rejected++; Diagnostics.Rejection(e);
                     previous.Failed(reason + " " + Clip(lastProposal, 235));
-                    if (watch.Invalid()) Pause("Получих 10 поредни предложения без приложима поправка. Проверени поправки: " + tries + ".");
                     Record($"Отхвърлено предложение • {reason} Проверени поправки • {tries}/{limit}");
                     feedback = "Copy old text exactly, use the correct editable line number and provide an actual change.";
                     if (e is HttpRequestException) throw;
@@ -497,6 +507,7 @@ partial class Pilot
                         Record($"AUTO · 5 поредни невалидни предложения · {reviewer} → {state.Model}");
                         work?.Mark("repair", "active", "Поправки · " + state.Model);
                     }
+                    if(watch.Invalid())Pause($"10 поредни невалидни предложения. Проверени поправки: {tries}. Последна причина: {reason} Следващ модел: {state.Model}.");
                     if (state.Level == 1) Record("Три еднакви предложения · разширявам до 24 реда от всяка страна.");
                     plan = new PatchPlan(code, faults, true, state.Level);
                 }

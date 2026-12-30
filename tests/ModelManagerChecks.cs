@@ -85,16 +85,44 @@ partial class Pilot {
                 start.Start();form.settingsKey.PerformClick();Check(!start.Enabled,"opened from sidebar");
                 if(failure==null&&Environment.GetEnvironmentVariable("LP_TEST_INVENTORY")=="1"){
                     api=liveApi;
+                    var lan=Environment.GetEnvironmentVariable("LP_TEST_INVENTORY_LAN");
+                    if(!string.IsNullOrEmpty(lan)){
+                        var address=OllamaAddress(lan);
+                        await form.ActivateServer(address,[address.AbsoluteUri]);
+                    }
                     await form.RefreshProfiles(false,true);
                     Check(form.profiles.Count>0,"read live Ollama inventory "+form.profiles.Count);
                     using var capture=new System.Windows.Forms.Timer{Interval=350};
-                    capture.Tick+=(_,_)=>{
+                    capture.Tick+=async(_,_)=>{
                         if(form.OwnedForms.FirstOrDefault(x=>x.Text=="Модели и задачи") is not Form d)return;
                         capture.Stop();
                         try{
+                            Button Filter(string label)=>All(d).OfType<Button>().First(b=>b.Text.StartsWith(label+" · "));
+                            if(!string.IsNullOrEmpty(lan)){
+                                for(int i=0;i<80&&Filter("Локални").Text.EndsWith("· 0");i++)await Task.Delay(100);
+                                var count=await ProbeServer(new Uri(HomeOllama),default);
+                                Check(count>0&&Filter("Локални").Text=="Локални · "+count&&Filter("LAN").Text=="LAN · "+form.profiles.Count,"both sources");
+                                Check(Filter("Инсталирани").Text=="Инсталирани · "+(count+form.profiles.Count),"total count");
+                                Filter("Локални").PerformClick();
+                                Check(!All(d).OfType<Label>().Any(l=>l.Text.StartsWith("LAN  ·")),"local filter");
+                                Filter("LAN").PerformClick();
+                                Check(!All(d).OfType<Label>().Any(l=>l.Text.StartsWith("Този компютър  ·"))&&api.BaseAddress==OllamaAddress(lan),"LAN filter without switching");
+                                Filter("Всички").PerformClick();
+                            }
                             using var shot=new Bitmap(d.Width,d.Height);
                             d.DrawToBitmap(shot,d.ClientRectangle);shot.Save(Path.Combine(AppContext.BaseDirectory,"live.png"));
                             Check(form.profiles.All(p=>All(d).OfType<Label>().Any(l=>l.Visible&&l.Text==p.Id)),"real model cards");
+                            if(!string.IsNullOrEmpty(lan)){
+                                var before=form.profiles.Count;
+                                var pick=All(d).OfType<Button>().First(b=>b.Text=="Избери"&&b.AccessibleName?.EndsWith(" · 127.0.0.1:11434")==true);
+                                var expected=pick.AccessibleName!.Split(" · ")[0]["Избери ".Length..];
+                                using var confirm=new System.Windows.Forms.Timer{Interval=120};
+                                confirm.Tick+=(_,_)=>{if(d.OwnedForms.FirstOrDefault() is Form child){confirm.Stop();child.DialogResult=DialogResult.OK;}};
+                                confirm.Start();pick.PerformClick();
+                                for(int i=0;i<120&&(form.model.SelectedItem as string!=expected||Filter("LAN").Text!="LAN · "+before);i++)await Task.Delay(100);
+                                Check(api.BaseAddress==new Uri(HomeOllama)&&form.model.SelectedItem as string==expected,"select on other endpoint");
+                                Check(Filter("LAN").Text=="LAN · "+before,"retained LAN inventory after switch");
+                            }
                         }catch(Exception e){failure=e;}finally{d.Close();}
                     };
                     capture.Start();form.settingsKey.PerformClick();Check(!capture.Enabled,"opened with live inventory");

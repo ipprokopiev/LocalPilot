@@ -25,7 +25,7 @@ partial class Pilot
                 {
                     var item = JsonNode.Parse(line)!;
                     if (item["error"] != null) throw new Exception(item["error"]!.ToString());
-                    var chunk = item["message"]?["content"]?.ToString() ?? item["response"]?.ToString() ?? ""; modelCall?.Part(chunk.Length); buf.Append(chunk); stream(chunk);
+                    var chunk = item["message"]?["content"]?.ToString() ?? item["response"]?.ToString() ?? ""; modelCall?.Part(chunk.Length); buf.Append(chunk); jobTrace.Value?.Add(chunk); stream(chunk);
                     if (item["done"]?.GetValue<bool>() == true)
                     {
                         await CountUsage(name, item);
@@ -40,7 +40,7 @@ partial class Pilot
             var j = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))!;
             await CountUsage(name, j);
             var content = j["message"]?["content"]?.ToString() ?? throw new Exception(j.ToString());
-            modelCall?.Part(content.Length); modelCall?.Complete(); return content;
+            jobTrace.Value?.Add(content); modelCall?.Part(content.Length); modelCall?.Complete(); return content;
         }
         catch (Exception) when (ct.IsCancellationRequested) { Diagnostics.ModelCancelled(); throw new OperationCanceledException(ct); }
         catch (Exception e) { Diagnostics.Error("model.error", e); throw; }

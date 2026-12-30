@@ -61,7 +61,7 @@ partial class Pilot {
                 if(item["error"]!=null)throw BadChange("Грешка от модела за програмиране.");
                 var part=item["message"]?["content"]?.ToString() ?? item["response"]?.ToString()??"";
                 if(buffer.Length+part.Length>120000)throw BadChange("Прекалено голям модул.");
-                guard.Feed(part);buffer.Append(part);codeStream(part);
+                jobTrace.Value?.Add(part);guard.Feed(part);buffer.Append(part);codeStream(part);
                 if(item["done"]?.GetValue<bool>()==true){
                     measure(item);await CountUsage(server.Model,item,false);
                     if(item["done_reason"]?.ToString()=="length")break;
@@ -76,6 +76,7 @@ partial class Pilot {
         measure(result);await CountUsage(server.Model,result,false);
         var text=result["message"]?["content"]?.ToString()?.Trim();
         if(result["done"]?.GetValue<bool>()!=true||result["done_reason"]?.ToString()=="length"||string.IsNullOrWhiteSpace(text))throw BadChange("Непълен отговор.");
+        jobTrace.Value?.Add(text);
         return text;
     }
     static async Task<string[]> TeamPlan(TeamNode coordinator,int n,string question,CancellationToken ct){
@@ -104,7 +105,7 @@ partial class Pilot {
     TeamNode[] AutoPool(){
         if(!InAuto||Observing||!ParallelEnabled())return [];
         try{
-            var pool=ReadNodes().Where(n=>n.Enabled).ToArray();
+            var pool=ReadNodes().Where(n=>n.Enabled&&n.Model!=RepairOnlyId).ToArray();
             var home=pool.FirstOrDefault(n=>OllamaAddress(n.Address).IsLoopback);
             if(home==null||pool.Length<2)return [];
             return [home,..pool.Where(n=>n!=home).OrderBy(n=>OllamaAddress(n.Address).IsLoopback)];

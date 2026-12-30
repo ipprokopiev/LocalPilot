@@ -95,7 +95,7 @@ partial class Pilot {
                 tell("Планирам действие · "+label);
                 var schema=JsonNode.Parse("""{"type":"object","properties":{"op":{"type":"string"}},"required":["op"],"additionalProperties":false}""")!;
                 schema["properties"]!["op"]!["enum"]=JsonSerializer.SerializeToNode(Algebra);
-                var raw=await TeamRequest(worker,"Choose the single operation requested on a stored integer. read shows the current value without modifying it. clear sets zero. set replaces it. Use add for increases and subtract for decreases. Return JSON.",tokens[1],ct,schema,kind:"Действие");
+                var raw=await TeamRequest(worker,"Choose the single operation requested on a stored integer. read shows the current value without modifying it. clear sets zero. set replaces it. Use add for increases and subtract for decreases. Return JSON.",tokens[1]+(English.Length>0?"\n"+English:Context),ct,schema,kind:"Действие");
                 TraceDataChoice(tokens[0],tokens[1],raw);
                 var op=JsonNode.Parse(raw)!["op"]!.ToString();
                 if(!Algebra.Contains(op))throw BadChange("Невалидно действие.");

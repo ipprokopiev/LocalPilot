@@ -13,7 +13,7 @@ partial class Pilot {
         public bool Text=>Caps.Contains("completion");
         public bool Code=>Text&&(Caps.Contains("insert")||Regex.IsMatch(Id,@"(?i)coder|codellama|codegemma|starcoder|devstral|codestral|codeqwen"));
         public double Weight=>double.TryParse(Size.TrimEnd('B','b'),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out double n)?n:0;
-        public bool Fits(Job job)=>job switch{
+        public bool Fits(Job job)=>Id.StartsWith("translategemma:",StringComparison.OrdinalIgnoreCase)?job==Job.Translate&&Text:job switch{
             Job.Vision=>Text&&Caps.Contains("vision"),
             Job.Image=>SD,
             _=>Text
@@ -76,7 +76,7 @@ partial class Pilot {
         File.Move(mapFile+".tmp",mapFile,true);assignments=values;sdEnabled=enableImages;
         if(!sdEnabled)profiles.RemoveAll(p=>p.SD);
     }
-    Profile? Recommend(Job role)=>profiles.Where(p=>p.Fits(role)).OrderByDescending(p=>p.Score(role))
+    Profile? Recommend(Job role)=>RegularModels.Where(p=>p.Fits(role)).OrderByDescending(p=>p.Score(role))
         .ThenBy(p=>role is Job.Chat or Job.PC or Job.Web?(p.Weight==0?999:p.Weight):-p.Weight).ThenBy(p=>p.Id).FirstOrDefault();
     string ReviewerFor(string writer){
         if(!InAuto)return writer;
@@ -84,29 +84,29 @@ partial class Pilot {
         if(setting=="off")return writer;
         if(setting=="main")setting=lastManual;
         var digest=profiles.Find(p=>p.Id==writer)?.Digest;
-        var candidates=profiles.Where(p=>p.Fits(Job.Reviewer)&&p.Id!=writer&&
+        var candidates=RegularModels.Where(p=>p.Fits(Job.Reviewer)&&p.Id!=writer&&
             (string.IsNullOrEmpty(digest)||p.Digest!=digest));
         var preferred=setting!="auto"?candidates.FirstOrDefault(p=>p.Id==setting):
             candidates.OrderByDescending(p=>p.Score(Job.Reviewer)).ThenByDescending(p=>p.Weight).ThenBy(p=>p.Id).FirstOrDefault();
-        return preferred==null?writer:OnLan?preferred.Id:capacity.Choose(preferred,profiles,Job.Reviewer).Id;
+        return preferred==null?writer:OnLan?preferred.Id:capacity.Choose(preferred,RegularModels,Job.Reviewer).Id;
     }
     string? Pick(Job role){
         if(role==Job.Image&&!sdEnabled)return null;
         if(!InAuto)return profiles.Find(p=>p.Id==model.SelectedItem as string&&p.Fits(role))?.Id;
         var setting=assignments.GetValueOrDefault(role,role==Job.Chat?"main":"auto");
         if(setting=="main")setting=lastManual;
-        var entry=profiles.Find(p=>p.Id==setting&&p.Fits(role));
+        var entry=RegularModels.FirstOrDefault(p=>p.Id==setting&&p.Fits(role));
         if(entry!=null)return entry.Id;
         return Recommend(role)?.Id;
     }
-    async Task<Profile> InspectModel(JsonNode tag,CancellationToken ct){
+    async Task<Profile> InspectModel(JsonNode tag,CancellationToken ct,HttpClient? source=null){
         var id=tag["name"]!.ToString();var hash=tag["digest"]?.ToString()??"";
         var size=tag["details"]?["parameter_size"]?.ToString()??"";
         long.TryParse(tag["size"]?.ToString(),out var bytes);
-        var known=profiles.Find(p=>p.Id==id&&p.Digest==hash&&p.Caps.Count>0);
+        var known=source==null?profiles.Find(p=>p.Id==id&&p.Digest==hash&&p.Caps.Count>0):null;
         if(known!=null)return known;
         try{
-            using var res=await api.PostAsJsonAsync("api/show",new{model=id},ct);
+            using var res=await (source??api).PostAsJsonAsync("api/show",new{model=id},ct);
             res.EnsureSuccessStatusCode();
             var data=await res.Content.ReadFromJsonAsync<JsonObject>(ct);
             var caps=data?["capabilities"]?.AsArray().Select(c=>c!.ToString()).ToHashSet()??new();
@@ -250,7 +250,7 @@ partial class Pilot {
         var controls=new Dictionary<Job,ComboBox>();
         bool browsing=false;
         Action<bool> libraryView=null!;
-        libraryView=SetupLibrary(d,catalog,info,draft,()=>Draw());
+        libraryView=SetupLibrary(d,catalog,info,draft,Draw,ServerChanged,count=>tabModels.Text="Инсталирани · "+count);
         void Switch(bool list,bool search=false,bool offersTab=false){
             browsing=offersTab;
             if(list)libraryView(browsing);
@@ -269,7 +269,6 @@ partial class Pilot {
             controls.Clear();
             form.AutoScrollPosition=Point.Empty;
             while(form.Controls.Count>0)form.Controls[0].Dispose();
-            tabModels.Text= "Инсталирани · "+profiles.Count;
             Caption(form,"Само за AUTO. „Основен“ е последният ръчно избран модел.",0,0,703,29,15);
             int y=35;
             foreach(var job in jobs.OrderBy(j=>j==Job.Reviewer?2.5:(double)j)){
@@ -327,7 +326,7 @@ partial class Pilot {
         resetRoles.Click+=(_,_)=>{foreach(var box in controls.Values)box.SelectedIndex=0;};
         update.Click+=async(_,_)=>{update.Enabled=catalog.Enabled=sdSwitch.Enabled=apply.Enabled=false;
             try{await RefreshProfiles(true,true);if(!d.IsDisposed)Draw();}
-            catch(Exception){if(!d.IsDisposed){using var warning=DialogView(Notice.Error,"Няма връзка с Ollama","Провери адреса в „Сървър“ и опитай отново.","Затвори");warning.ShowDialog(d);}}
+            catch(Exception){if(!d.IsDisposed){libraryView(browsing);using var warning=DialogView(Notice.Error,"Няма връзка с Ollama","Провери адреса в „Сървър“ и опитай отново.","Затвори");warning.ShowDialog(d);}}
             finally{if(!d.IsDisposed)update.Enabled=catalog.Enabled=sdSwitch.Enabled=apply.Enabled=true;}};
         apply.Click+=(_,_)=>{
             try{SaveRoles(controls.ToDictionary(k=>k.Key,k=>((Option)k.Value.SelectedItem!).Key),sdSwitch.Checked);SaveEngine(selectedEngine);d.DialogResult=DialogResult.OK;}
@@ -336,13 +335,15 @@ partial class Pilot {
         advice.Click+=(_,_)=>ShowAdvice(d,draft,()=>{Draw();Switch(false);});
         server.Click+=(_,_)=>{
             if(scanning||active!=null)return;
-            if(!ServerDialog(d))return;
+            if(ServerDialog(d))ServerChanged();
+        };
+        void ServerChanged(){
             server.Text=OnLan?"Сървър · LAN":"Сървър";
             info.SetToolTip(server,"Ollama · "+api.BaseAddress);
             draft.Clear();foreach(var pair in assignments)draft[pair.Key]=pair.Value;
             sdSwitch.Checked=sdEnabled;
             Draw();Switch(true);
-        };
+        }
         Draw();Switch(true);
         if(d.ShowDialog(this)==DialogResult.OK)status.Text="Настройките са запазени. Търсачка • "+engine.Name;
         discovered.Clear();settingsKey.Text="Настройки";

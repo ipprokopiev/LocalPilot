@@ -73,6 +73,7 @@ partial class Pilot {
         }
     }
     static string ModelSkills(Profile p){
+        if(p.Id.StartsWith("translategemma:",StringComparison.OrdinalIgnoreCase))return "Превод на текст";
         var labels=new List<string>();
         if(p.SD)return "Генериране на снимки · управлява се от Stable Diffusion";
         if(p.Code)labels.Add("Програмиране");

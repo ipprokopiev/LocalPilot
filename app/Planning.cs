@@ -80,7 +80,12 @@ partial class Pilot {
             if(script!=null)Terminal=true;
             if(rebuild&&ui.recentApp!=null)Terminal=ConsoleFolder(ui.recentApp);
             AssignTeam();
-            rows.Add(new("plan",RoleLabel(AgentRole.Manager)+" · планиране","active"));
+            if(test)rows.Add(new("plan",RoleLabel(AgentRole.Manager)+" · планиране","active"));
+            else{
+                rows.Add(new("translation","1/4 · Проверка на езика","active"));
+                rows.Add(new("plan","2/4 · Разширено задание"));
+                rows.Add(new("spec","3/4 · Функции и бутони"));
+            }
             if(!edit||rebuild)rows.Add(new("stack",script==null?StackName(Terminal):ScriptName(script),"ok"));
             if(edit)rows.Add(new("read","Преглед на проекта"));
             if(!edit)rows.Add(new("sdk",script==null?"Проверка на .NET 10":"Проверка на "+script.Runtime));
@@ -99,14 +104,21 @@ partial class Pilot {
                 rows.Add(new("package","Инсталатор за Windows x64"));
             }
             Show("Разделям задачата на стъпки…");
+            if(!test){
+                await TranslateRequest(ct);
+                await ExpandTask(edit,script,ct);
+                await DesignTask(edit,script,ct);
+                ct.ThrowIfCancellationRequested();
+                ui.Say("LocalPilot","**4/4 · Започвам изпълнението** · "+model);
+            }
             if(!edit&&StudioGoal(request)){
                 goals=Requirements(Regex.Replace(request,@"(?i)^/exe\s+/studio\s*",""),[]).Take(16).ToArray();
                 criteria=goals.ToArray();
-                Mark("plan","ok","Разработка с план по модули");Start("sdk");return;
+                if(test)Mark("plan","ok","Разработка с план по модули");Start("sdk");return;
             }
             var complaint=edit&&!test&&request.Length<110&&Regex.IsMatch(request,@"(?i)\b(няма|липсва\w*|не работи|не (?:се )?вижда\w*|забива|не стартира)\b")&&!Regex.IsMatch(request,@"(?i)\b(да няма|искам|трябва| и |без)\b");
             string clean=Regex.Replace(request,@"\s+"," ").Trim();
-            var result=clean.Length==0?null:complaint?new JsonArray("Отстраняване на проблема „"+request+"“"):await Query("Split the user task into up to 16 distinct requested features or changes in logical order. Each item must be an EXACT contiguous quotation copied from the original user request in its original language, including qualifiers. No paraphrases, no translations, no additions. One item per feature.",request,
+            var result=clean.Length==0?null:complaint?new JsonArray("Отстраняване на проблема „"+request+"“"):Brief!=""?null:await Query("Split the user task into up to 16 distinct requested features or changes in logical order. Each item must be an EXACT contiguous quotation copied from the original user request in its original language, including qualifiers. No paraphrases, no translations, no additions. One item per feature.",request,
                 """{"type":"object","properties":{"items":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","maxLength":90}}},"required":["items"]}""",ct);
             ct.ThrowIfCancellationRequested();
             goals=result?.Select(x=>Regex.Replace(x?.ToString()??"",@"\s+"," ").Trim()).Where(x=>x.Length is >1 and <=150).Distinct().Take(16).ToArray()??[];
@@ -115,12 +127,12 @@ partial class Pilot {
                 goals=Requirements(request,goals);
             }
             if(goals.Length>0){
-                if(!complaint&&goals.Length>1&&goals.All(x=>!x.EndsWith("…")))Context="\nSupporting checklist only. Follow the original request if different:\n"+string.Join("\n",goals);
+                if(!complaint&&goals.Length>1&&goals.All(x=>!x.EndsWith("…")))Context+="\nSupporting checklist only. Follow the original request if different:\n"+string.Join("\n",goals);
                 int at=rows.FindIndex(r=>r.Id==(test?"test":"code"));
                 rows.InsertRange(at+1,goals.Select((g,i)=>new PlanRow("g"+i,g)));
             }
             if(!test&&script==null)await PrepareTeam(edit,rebuild,ct);
-            Mark("plan","ok",result==null||goals.Length==0?"План по вида на задачата":"План според задачата");
+            if(test)Mark("plan","ok",result==null||goals.Length==0?"План по вида на задачата":"План според задачата");
             Start(edit?"read":"sdk");
         }
         public void Shopping(){

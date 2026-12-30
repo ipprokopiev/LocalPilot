@@ -69,6 +69,7 @@ partial class Pilot{
             }
         }
     }
+    static partial void TraceBrief(string raw)=>Console.WriteLine("RAW PLAN "+raw);
     static partial void TraceDataChoice(string caption,string request,string response){
         Console.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] {caption} | prompt: {request} | response: {response}");
     }
@@ -90,6 +91,19 @@ partial class Pilot{
                 Console.WriteLine("LAN "+target.Label());
 
                 routineApi.Value=lan;await ValidateWorker(target,ct);
+                if(Environment.GetEnvironmentVariable("LP_TEST_PLANNER") is {Length:>0} manager){
+                    if(!Access()!.Models.Contains(manager))throw new Exception("Planner not configured");
+                    await ValidateWorker(target with{Model=manager},ct);
+                    form.profiles=[new(manager,manager,"",["completion"]),new(modelId,modelId,"",["completion"])];
+                    var translator=Environment.GetEnvironmentVariable("LP_TEST_TRANSLATOR")??"";
+                    if(translator!=""){
+                        if(!Access()!.Models.Contains(translator))throw new Exception("Translator not configured");
+                        await ValidateWorker(target with{Model=translator},ct);
+                        if(!form.profiles.Any(p=>p.Id==translator))form.profiles.Add(new(translator,translator,"",["completion"]));
+                    }
+                    form.agentSettings=new(new(){[AgentRole.Manager]=manager},Translator:translator);
+                    form.model.Items.Clear();form.model.Items.Add(AutoId);form.model.SelectedItem=AutoId;
+                }
                 string q="""
                 /exe /studio /data "Склад" SQLite stock.db полета=SKU,Количество
                 Вход: add a positive quantity to the current stock
@@ -108,6 +122,13 @@ partial class Pilot{
                 form.StartMonitor(modelId);
 
                 await plan.Begin(false,false,false,ct);
+                if(plan.Brief==""||!plan.Context.Contains(plan.Brief)||File.Exists(Path.Combine(root,"stream.txt")))throw new Exception("Missing pre-code brief");
+                Console.WriteLine("PLAN "+plan.BriefModel+"\n"+plan.Brief);
+                if(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LP_TEST_TRANSLATOR"))){
+                    if(plan.English.Length==0)throw new Exception("Missing translation");
+                    Console.WriteLine("TRANSLATOR "+form.agentSettings.Translator+"\n"+plan.English);
+                }
+                Console.WriteLine("PASS expanded before generation");
                 var output=Directory.CreateDirectory(Path.Combine(root,"output")).FullName;
                 var exe=await BuildProgram(q,modelId,output,ct,Console.WriteLine,stream:chunk=>File.AppendAllText(Path.Combine(root,"stream.txt"),chunk),diagnostic:Console.WriteLine,
                     allowTest:src=>{

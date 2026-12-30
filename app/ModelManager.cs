@@ -1,5 +1,5 @@
 partial class Pilot {
-    Action<bool> SetupLibrary(Sheet d,Panel host,ToolTip tips,Dictionary<Job,string> draft,Action redraw){
+    Action<bool> SetupLibrary(Sheet d,Panel host,ToolTip tips,Dictionary<Job,string> draft,Action redraw,Action serverChanged,Action<int> showCount){
         var field=new Surface{Tint=soft};field.SetBounds(0,0,550,42);
         var query=new TextBox{BorderStyle=BorderStyle.None,Font=F(16),BackColor=soft,ForeColor=ink,MaxLength=150};
         query.SetBounds(43,10,493,26);field.Controls.Add(query);
@@ -18,10 +18,48 @@ partial class Pilot {
         var stop=Btn("Спри");stop.SetBounds(612,host.Height-49,114,40);stop.Visible=false;stop.ForeColor=Color.Firebrick;
         host.Controls.AddRange([field,add,list,note,meter,stop]);
         bool browse=false;
+        int sourceFilter=0;
+        var sources=new[]{Btn("Всички"),Btn("Локални"),Btn("LAN")};
+        for(int i=0;i<sources.Length;i++){
+            var button=sources[i];
+            button.SetBounds(i*125,51,118,32);button.Font=F(14,true);
+
+            host.Controls.Add(button);
+        }
+        var activeLabel=new Label{AutoEllipsis=true,TextAlign=ContentAlignment.MiddleRight,Font=F(13),ForeColor=muted};
+        activeLabel.SetBounds(379,51,345,32);host.Controls.Add(activeLabel);
+        InventorySource[] peers=[];
+        CancellationTokenSource? loading=null;
+        Uri? loadedFor=null;
+        async Task LoadPeers(){
+            var current=api.BaseAddress!;
+            var pending=new CancellationTokenSource();
+            loading?.Cancel();loading=pending;
+            if(loadedFor!=current)peers=[];
+            loadedFor=current;
+            try{
+                var policy=Access();
+                var targets=InventoryPeers(current,ServerSettings(),policy).ToArray();
+                if(targets.Length>0)activeLabel.Text="Проверявам моделите…";
+                var result=await Task.WhenAll(targets.Select(s=>ReadInventory(s,policy,pending.Token)));
+                if(pending.IsCancellationRequested||d.IsDisposed||current!=api.BaseAddress)return;
+                peers=result;
+            }catch(Exception e){
+                if(!pending.IsCancellationRequested&&!d.IsDisposed){peers=[];StatusLine(e.Message,true);}
+            }finally{
+                if(loading==pending){
+                    loading=null;
+                    if(!d.IsDisposed&&!pending.IsCancellationRequested&&current==api.BaseAddress)DrawList();
+                }
+                pending.Dispose();
+            }
+        }
         CancellationTokenSource? operation=null;
         void StatusLine(string text,bool error=false){
             note.Text=text;note.ForeColor=error?Color.Firebrick:muted;tips.SetToolTip(note,text);
         }
+        foreach(var (button,index) in sources.Select((b,i)=>(b,i)))
+            button.Click+=(_,_)=>{sourceFilter=index;DrawList();};
         stop.Click+=(_,_)=>{stop.Enabled=false;operation?.Cancel();};
         d.FormClosing+=(_,e)=>{
             if(operation!=null&&e.CloseReason==CloseReason.UserClosing){
@@ -29,7 +67,7 @@ partial class Pilot {
                 StatusLine("Изчакай операцията да приключи или натисни „Спри“.");
             }
         };
-        d.FormClosed+=(_,_)=>operation?.Cancel();
+        d.FormClosed+=(_,_)=>{loading?.Cancel();operation?.Cancel();};
         async Task Manage(string id,bool remove){
             if(operation!=null)return;
             if(scanning){StatusLine("Изчакай проверката на моделите.");return;}
@@ -95,8 +133,57 @@ partial class Pilot {
             model.SelectedItem=id;lastManual=id;Remember();
             redraw();StatusLine("Избран за чата · "+id+"  ·  За автоматичен избор върни AUTO над чата.");
         }
+        async Task Connect(Uri target,string? id){
+            if(operation!=null||scanning){StatusLine("Изчакай текущата проверка.");return;}
+            var destination=target.IsLoopback?"този компютър":target.Authority;
+            using var confirm=DialogView(Notice.Info,"Да сменя ли сървъра за чата?",
+                "Следващите заявки ще отиват към "+destination+". Незапазените настройки по задачи ще се изчистят.",
+                id==null?"Свържи":"Избери",id??target.Authority);
+            if(confirm.ShowDialog(d)!=DialogResult.OK)return;
+            using var cancel=new CancellationTokenSource();
+            operation=cancel;
+            var buttons=d.Controls.OfType<Button>().Where(b=>b.Enabled).ToArray();
+            foreach(var button in buttons)button.Enabled=false;
+            list.Enabled=false;
+            StatusLine("Свързвам се с "+destination+"…");
+            try{
+                await ProbeServer(target,cancel.Token);
+                if(d.IsDisposed)return;
+                await ActivateServer(target,ServerSettings().Recent);
+                if(d.IsDisposed)return;
+                serverChanged();
+                if(id!=null&&model.Items.Contains(id))PickModel(id);
+                else StatusLine(id==null?"Активен сървър · "+destination:"Моделът вече не е наличен. Натисни „Обнови“. ",id!=null);
+            }catch(Exception e){
+                if(!d.IsDisposed)StatusLine(e is HttpRequestException or OperationCanceledException?"Няма връзка с "+destination:e.Message,true);
+            }finally{
+                operation=null;
+                if(!d.IsDisposed){
+                    foreach(var b in buttons)b.Enabled=true;
+                    list.Enabled=true;DrawList();
+                }
+            }
+        }
         void DrawList(){
             var filter=query.Text.Trim();
+            var current=api.BaseAddress!;
+            var entries=profiles.Select(p=>(Address:p.SD?new Uri(HomeOllama):current,Model:p))
+                .Concat(peers.Where(s=>s.Address!=current).SelectMany(s=>s.Models.Select(p=>(Address:s.Address,Model:p)))).ToArray();
+            int local=entries.Count(x=>x.Address.IsLoopback);
+            showCount(entries.Length);
+            var titles=new[]{"Всички · "+entries.Length,"Локални · "+local,"LAN · "+(entries.Length-local)};
+            for(int i=0;i<sources.Length;i++){
+                sources[i].Visible=!browse;
+                sources[i].Text=titles[i];sources[i].BackColor=i==sourceFilter?Color.FromArgb(222,233,255):soft;
+                sources[i].ForeColor=i==sourceFilter?blue:ink;
+            }
+            activeLabel.Visible=!browse;
+            if(loading==null){
+                var offline=peers.Where(p=>p.Offline).Select(p=>p.Address.IsLoopback?"този компютър":p.Address.Authority).ToArray();
+                activeLabel.Text=offline.Length>0?"Без връзка · "+string.Join(", ",offline):"За чата · "+(current.IsLoopback?"Този компютър":current.Authority);
+                tips.SetToolTip(activeLabel,activeLabel.Text);
+            }
+            list.SetBounds(0,browse?54:92,738,host.Height-(browse?115:153));
             bool Installed(string id)=>profiles.Any(p=>p.Id.Equals(id,StringComparison.OrdinalIgnoreCase));
             string? custom=LibraryId(filter);
             add.Enabled=browse&&operation==null&&custom!=null&&!Installed(custom);
@@ -107,30 +194,35 @@ partial class Pilot {
             while(list.Controls.Count>0)list.Controls[0].Dispose();
             var snapshot=capacity;
             int y=0;
-            void Card(string id,string size,string purpose,Profile? profile){
-                if(!id.Contains(filter,StringComparison.OrdinalIgnoreCase)&&!purpose.Contains(filter,StringComparison.OrdinalIgnoreCase))return;
-                bool selected=model.SelectedItem as string==id;
+            void Card(string id,string size,string purpose,Profile? profile,Uri address){
+                if(!id.Contains(filter,StringComparison.OrdinalIgnoreCase)&&!purpose.Contains(filter,StringComparison.OrdinalIgnoreCase)&&
+                   (browse||!address.Authority.Contains(filter,StringComparison.OrdinalIgnoreCase)))return;
+                bool here=address==current;
+                bool selected=here&&model.SelectedItem as string==id;
                 var card=new Surface{Tint=selected?Color.FromArgb(232,243,255):soft};
-                card.SetBounds(0,y,708,124);list.Controls.Add(card);y+=133;
+                card.SetBounds(0,y,708,109);list.Controls.Add(card);y+=117;
                 card.Paint+=(_,e)=>DrawBrand(e.Graphics,id,32,31,31);
                 void TextLine(string text,int top,int width,int sizePx,bool bold,Color color){
                     var label=new Label{Text=text,UseMnemonic=false,BackColor=card.Tint,AutoEllipsis=true,ForeColor=color,Font=F(sizePx,bold),TextAlign=ContentAlignment.MiddleLeft};
-                    label.SetBounds(60,top,width,25);card.Controls.Add(label);tips.SetToolTip(label,profile!=null&&top==65?text+"\n"+string.Join(" · ",jobs.Where(j=>profile.Fits(j)).Select(TitleOf)):text);
+                    label.SetBounds(60,top,width,25);card.Controls.Add(label);tips.SetToolTip(label,profile!=null&&top==54?text+"\n"+string.Join(" · ",jobs.Where(j=>profile.Fits(j)).Select(TitleOf)):text);
                 }
-                TextLine(id,10,335,17,true,ink);
-                TextLine(size+(selected?"   ·   Избран за чата":discovered.Contains(id)?"   ·   Нов":""),35,335,14,true,selected?blue:muted);
-                TextLine(purpose,65,620,14,false,muted);
+                TextLine(id,5,335,17,true,ink);
+                TextLine(size+(selected?"   ·   Избран за чата":here&&discovered.Contains(id)?"   ·   Нов":""),28,335,14,true,selected?blue:muted);
+                TextLine(purpose,54,620,14,false,muted);
                 var assessed=profile??OfferProfile(offers.First(o=>o.Id==id));
-                if(OnLan&&!assessed.SD)TextLine("LAN · "+api.BaseAddress,90,620,14,true,Color.Teal);
-                else if(!assessed.SD)TextLine(FitNote(assessed,snapshot),90,620,14,true,snapshot.FitsMemory(assessed)?Color.Teal:Color.Firebrick);
+                if(!address.IsLoopback)TextLine("LAN  ·  "+address.Authority,78,620,14,true,Color.Teal);
+                else TextLine("Този компютър"+(assessed.SD?"  ·  Stable Diffusion":"  ·  "+FitNote(assessed,snapshot)),78,620,14,true,Color.FromArgb(97,74,179));
                 Button ActionButton(string text,int x,int w,Color color,Color tint){
-                    var b=Btn(text);b.SetBounds(x,15,w,38);b.Font=F(14,true);b.ForeColor=color;b.BackColor=tint;
-                    b.AccessibleName=text+" "+id;card.Controls.Add(b);return b;
+                    var b=Btn(text);b.SetBounds(x,10,w,38);b.Font=F(14,true);b.ForeColor=color;b.BackColor=tint;
+                    b.AccessibleName=text+" "+id+(here?"":" · "+address.Authority);card.Controls.Add(b);return b;
                 }
                 if(profile==null){
                     bool have=Installed(id);
                     var install=ActionButton(have?"✓  Инсталиран":"Инсталирай",543,148,Color.White,blue);
                     install.Enabled=!have;install.Click+=async(_,_)=>await Manage(id,false);
+                }else if(!here&&!profile.SD){
+                    if(profile.Text)ActionButton("Избери",406,84,blue,Color.White).Click+=async(_,_)=>await Connect(address,id);
+                    ActionButton("Управлявай",499,192,Color.Teal,Color.White).Click+=async(_,_)=>await Connect(address,null);
                 }else if(!profile.SD){
                     if(profile.Text&&!selected)ActionButton("Избери",406,84,blue,Color.White).Click+=(_,_)=>PickModel(id);
                     if(LibraryId(id)!=null)ActionButton("Обнови",495,88,blue,Color.White).Click+=async(_,_)=>await Manage(id,false);
@@ -138,13 +230,15 @@ partial class Pilot {
                 }
             }
             if(browse){
-                foreach(var item in offers.OrderByDescending(o=>snapshot.FitsMemory(OfferProfile(o))))Card(item.Id,"≈ "+item.Size,item.Purpose,null);
-            }else foreach(var p in profiles.OrderByDescending(p=>discovered.Contains(p.Id)).ThenByDescending(p=>p.Id==model.SelectedItem as string).ThenBy(p=>p.Id)){
+                foreach(var item in offers.OrderByDescending(o=>snapshot.FitsMemory(OfferProfile(o))))Card(item.Id,"≈ "+item.Size,item.Purpose,null,current);
+             }else foreach(var (address,p) in entries.Where(x=>sourceFilter==0||x.Address.IsLoopback==(sourceFilter==1))
+                .OrderByDescending(x=>x.Address.IsLoopback).ThenBy(x=>x.Address.Authority)
+                .ThenByDescending(x=>x.Address==current&&x.Model.Id==model.SelectedItem as string).ThenBy(x=>x.Model.Id)){
                 var size=string.Join("  ·  ",new[]{p.Size,p.Bytes>0?ModelBytes(p.Bytes):""}.Where(x=>x!=""));
-                Card(p.Id,size,ModelSkills(p),p);
+                Card(p.Id,size,ModelSkills(p),p,address);
             }
             if(y==0)list.Controls.Add(new Label{Text=filter!=""?browse?"Няма съвпадение. За друг модел въведи точното му име в Ollama.":"Няма съвпадение.":
-                "Няма открити модели. Стартирай Ollama и избери „Каталог“.",Font=F(16),ForeColor=muted,Bounds=new(12,28,680,80)});
+                loading!=null?"Проверявам моделите…":sourceFilter==2?"Няма открити LAN модели. Добави сървър от „Сървър“.":"Няма открити модели. Стартирай Ollama и избери „Каталог“.",Font=F(16),ForeColor=muted,Bounds=new(12,28,680,80)});
             list.ResumeLayout();
         }
         query.TextChanged+=(_,_)=>DrawList();
@@ -155,7 +249,8 @@ partial class Pilot {
             field.Width=browse?550:726;query.Width=field.Width-59;
             query.PlaceholderText=browse?"Търси или въведи име от Ollama, например llama3.2:1b":"Търси сред инсталираните модели…";
             add.Visible=browse;
-            if(operation==null)StatusLine(OnLan?"LAN · "+api.BaseAddress+" · Промените засягат избрания сървър.":browse?"Размерите са приблизителни. „Инсталирай“ започва изтеглянето веднага.":"Промените в Ollama и изборът за чата влизат в сила веднага.");
+            if(operation==null)StatusLine(!browse?"„Избери“ сменя модела за чата. „Управлявай“ отваря моделите на другия сървър.":OnLan?"LAN · "+api.BaseAddress+" · Промените засягат избрания сървър":"Размерите са приблизителни. „Инсталирай“ започва изтеглянето веднага.");
+            if(!browse&&(loading==null||loadedFor!=api.BaseAddress))_=LoadPeers();
             DrawList();
         };
     }

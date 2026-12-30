@@ -148,7 +148,8 @@ partial class Pilot {
                 if(!projectEdit&&value.Length>0&&!char.IsWhiteSpace(value[0]))value=original[..(original.Length-original.TrimStart().Length)]+value;
                 replacements.Add(e.line,value);
             }
-            if(replacements.Count==0||(!projectEdit&&replacements.Count>=lines.Length)||replacements.Values.Sum(x=>x.Length)>3200)
+            if(replacements.Count==0)throw new InvalidDataException("Предложението повтаря съществуващия код.");
+            if((!projectEdit&&replacements.Count>=lines.Length)||replacements.Values.Sum(x=>x.Length)>3200)
                 throw new InvalidDataException("Няма ограничена промяна в кода.");
             var diff=new StringBuilder();var output=new StringBuilder();
             int pos=0;string defaultEol=source.Contains("\r\n")?"\r\n":"\n";

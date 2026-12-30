@@ -190,7 +190,7 @@ partial class Pilot {
         if(id==null){Say("LocalPilot",Unavailable(job));return;}
         var name=find?id:SelectForLoad(id,job);
         using var usage=new UsageScope(this);
-        using var recovery=new RecoveryScope(knowledge==null&&InAuto?profiles.ToArray():[],job,_=>{},()=>capacity).Activate();
+        using var recovery=new RecoveryScope(knowledge==null&&InAuto?RegularModels.ToArray():[],job,_=>{},()=>capacity).Activate();
         using var cancel=new CancellationTokenSource(TimeSpan.FromMinutes(10));
         active=cancel;
         var clock=System.Diagnostics.Stopwatch.StartNew();

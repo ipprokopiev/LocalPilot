@@ -94,7 +94,7 @@ partial class Pilot
                 if (!ValidUrl(origin)) return;
                 using var browserUsage = new UsageScope(this);
                 name = SelectForLoad(name, Job.Web);
-                using var browserResources = new RecoveryScope(InAuto ? profiles.ToArray() : [], Job.Web,
+                using var browserResources = new RecoveryScope(InAuto ? RegularModels.ToArray() : [], Job.Web,
                    msg => { if (!IsDisposed) BeginInvoke((Action)(() => status.Text = msg)); }, () => capacity).Activate();
                 ask.Enabled = false; ask.Text = "Чета…";
                 using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(5));

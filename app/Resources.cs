@@ -105,7 +105,7 @@ partial class Pilot {
         var p=profiles.Find(x=>x.Id==requested);
         decision="";
         if(OnLan||p==null||p.SD)return requested;
-        var selected=InAuto?capacity.Choose(p,profiles,role):p;
+        var selected=InAuto?capacity.Choose(p,RegularModels,role):p;
         if(selected!=p)decision=$"AUTO · {p.Id} → {selected.Id} · ограничена памет";
         if(!capacity.FitsMemory(selected))decision+=(decision==""?"":"\n")+"Възможен недостиг на памет за "+selected.Id+" · прогноза "+MemoryText(Capacity.Estimate(selected));
         return selected.Id;

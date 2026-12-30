@@ -136,11 +136,32 @@ partial class Pilot{
         var faults=ReadFaults(log);
         if(faults.Any(f=>f.Detail.StartsWith("LP311:")))return UnattachedPanels(source);
         if(faults.Any(f=>f.Detail.StartsWith("LP312:")))return StaleSelection(source);
+        if(log.Contains("error CS5001:")&&!root.DescendantNodes().OfType<MethodDeclarationSyntax>().Any(m=>m.Identifier.ValueText=="Main")){
+            var forms=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c=>
+                c.BaseList?.Types.Any(t=>t.Type.ToString() is "Form" or "System.Windows.Forms.Form")==true).ToArray();
+            if(forms.Length==1&&forms[0] is {} form&&form.TypeParameterList==null&&
+                form.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax&&
+                !form.Modifiers.Any(SyntaxKind.AbstractKeyword)&&!form.OpenBraceToken.IsMissing&&
+                (!form.Members.OfType<ConstructorDeclarationSyntax>().Any()||
+                 form.Members.OfType<ConstructorDeclarationSyntax>().Any(c=>!c.Modifiers.Any(SyntaxKind.StaticKeyword)&&c.ParameterList.Parameters.Count==0))){
+                string main=$"\n    [System.STAThread]\n    private static void Main()\n    {{\n        System.Windows.Forms.Application.EnableVisualStyles();\n        System.Windows.Forms.Application.Run(new {form.Identifier.Text}());\n    }}\n";
+                return AssembleFix(root,[new TextChange(new TextSpan(form.OpenBraceToken.Span.End,0),main)],source);
+            }
+        }
+        if(MissingFields.Find(source,faults)?.InferControls(source) is {} controls)return controls;
         bool At(SyntaxNode n,string number){
             var s=n.GetLocation().GetLineSpan();
             return faults.Any(f=>f.Line>s.StartLinePosition.Line&&f.Line<=s.EndLinePosition.Line+1&&f.Detail.StartsWith(number+":"));
         }
         var changes=new List<TextChange>();
+        foreach(var access in root.DescendantNodes().OfType<MemberAccessExpressionSyntax>()){
+            if(access.Expression is not IdentifierNameSyntax id||!At(id,"CS0103"))continue;
+            var name=id.Identifier.ValueText;
+            if(!faults.Any(f=>f.Detail.StartsWith("CS0103:")&&f.Detail.Contains("'"+name+"'")))continue;
+            var matches=typeof(object).Assembly.GetExportedTypes().Where(t=>t.Name==name&&!t.IsNested&&t.Namespace?.StartsWith("System.")==true&&
+                t.GetMember(access.Name.Identifier.ValueText,System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.Static).Length>0).Take(2).ToArray();
+            if(matches.Length==1)changes.Add(new(id.Span,"global::"+matches[0].FullName));
+        }
         foreach(var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>()){
             var pair=type.Members.OfType<ConstructorDeclarationSyntax>()
                 .Where(c=>!c.Modifiers.Any(SyntaxKind.StaticKeyword)&&c.ParameterList.Parameters.Count==0).ToArray();
@@ -160,9 +181,12 @@ partial class Pilot{
         foreach(var call in root.DescendantNodes().OfType<InvocationExpressionSyntax>()){
             if(At(call,"CS0103") && call.Expression.ToString()=="InitializeComponent" && call.ArgumentList.Arguments.Count==0 &&
                 call.Parent is ExpressionStatementSyntax statement && statement.Parent is BlockSyntax &&
-                call.Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault() is {} owner &&
-                owner.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(n=>n.Expression.ToString().Contains("Controls.Add")))
-                changes.Add(new(statement.Span,""));
+                call.Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault() is {} owner){
+                if(owner.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(n=>n.Expression.ToString().Contains("Controls.Add")))
+                    changes.Add(new(statement.Span,""));
+                else if(statement.Parent.Parent is ConstructorDeclarationSyntax&&MissingFields.RestoreParent(owner) is {} attach)
+                    changes.Add(new(statement.Span,attach));
+            }
             var args=call.ArgumentList.Arguments;
             if(At(call,"CS1503") && call.Expression.ToString()=="Array.IndexOf" && args.Count==2 &&
                 args[0].Expression is MemberAccessExpressionSyntax collection && collection.Name.Identifier.ValueText=="Items" &&

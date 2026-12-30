@@ -4,7 +4,7 @@ partial class Pilot{
     string[] ContinuationModels(string writer){
         if(!InAuto)return [writer];
         var reviewer=ReviewerFor(writer);
-        return profiles.Where(p=>p.Fits(Job.Code)).OrderByDescending(p=>p.Id==writer)
+        return RegularModels.Where(p=>p.Fits(Job.Code)).OrderByDescending(p=>p.Id==writer)
             .ThenByDescending(p=>p.Id==reviewer).ThenByDescending(p=>p.Score(Job.Code)).ThenByDescending(p=>p.Weight)
             .DistinctBy(p=>string.IsNullOrEmpty(p.Digest)?p.Id:p.Digest)
             .Select(p=>p.Id).Prepend(writer).Distinct().ToArray();
